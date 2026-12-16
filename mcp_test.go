@@ -658,6 +658,16 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 		// Some newsletters put only a preview into the HTML.
 		{"longer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", htmlPart),
 			[]string{"whole article whole article"}, "HTMLBODY"},
+		// Links are no text. Their addresses make a preview look like the article.
+		{"linked-preview", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/"+strings.Repeat("x", 900)+"'>HTMLBODY</a>\r\n"),
+			[]string{"whole article"}, "HTMLBODY"},
+		{"picture", multi("alternative", "Content-Type: text/plain\r\n\r\n<b>10% off</b>\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/sale'><img src='https://example.com/a.png'></a>\r\n"),
+			[]string{"10% off"}, "converted"},
+		// A plain version with a longer footer and a line is still a copy.
+		{"footer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY with a few more words and unsubscribe here\r\n"+strings.Repeat("-", 200)+"\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"emoji-plain", multi("alternative", "Content-Type: text/plain; charset=utf-8\r\n\r\n\U0001F44D\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
+			[]string{"\U0001F44D"}, "converted"},
 		// The HTML wins when both say the same.
 		{"same", multi("alternative", "Content-Type: text/plain\r\n\r\nHTMLBODY with a few more words\r\n\r\n", htmlPart),
 			[]string{"converted"}, "text/plain"},
@@ -676,8 +686,8 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 			[]string{"<a@example.com> <https://example.com/b>"}, "HTMLBODY"},
 		{"blank-html", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/html\r\n\r\n&nbsp;\r\n"),
 			[]string{"PLAINBODY"}, "converted"},
-		{"empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\nok\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
-			[]string{"\nok\n"}, "converted"},
+		{"empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\n482913\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
+			[]string{"\n482913\n"}, "converted"},
 		{"nested-mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", multi("mixed", htmlPart, "Content-Type: text/plain\r\n\r\nfooter\r\n")),
 			[]string{"HTMLBODY", "footer"}, "PLAINBODY"},
 		// An invite and a file are no copies of the HTML.
@@ -745,6 +755,54 @@ func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 			t.Fatalf("%s is not indented deeper than the level before it:\n%s", level, out)
 		}
 		last = len(m[1])
+	}
+}
+
+// An empty cell has to stay visible: without it a refund reads like a charge.
+func TestHTMLToTextKeepsColumns(t *testing.T) {
+	if _, err := exec.LookPath("w3m"); err != nil {
+		t.Skip("w3m not on PATH")
+	}
+	statement := `<TABLE width="100%" border="1" title="a > b"><TR><TH>Date</TH><TH>Debit</TH><TH>Credit</TH></TR>
+<TR><TD width="900"><P class="MsoNormal">1 Oct</P></TD><TD><div>500.00</div></TD><TD></TD></TR>
+<tr><td title="x>y">2 Oct<br>late</td><td>&nbsp;</td><td><a href="https://example.com/r">20.00</a></td></tr>
+<tr><td colspan="2">Total</td><td>480.00</td></tr></TABLE>`
+	layout := `<table><tr><td>&nbsp;</td><td>Hello</td></tr><tr><td><img src="logo.png"></td><td>there</td></tr></table>`
+	// Rows of the outer table, which is layout because it has tables inside.
+	sides := strings.Repeat("<tr><td>Left</td><td>Right</td></tr>", 2)
+	out, err := htmlToText(context.Background(), "<table>"+sides+"<tr><td>"+layout+strings.Repeat(statement, 120)+"</td></tr>"+sides+"</table>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := regexp.MustCompile(` +`).ReplaceAllString(out, " ")
+	for want, n := range map[string]int{
+		"| Date | Debit | Credit\n":       120,
+		"| 1 Oct | 500.00 |\n":            120,
+		"| 2 Oct late | | [":              120,
+		"| Total | 480.00\n":              120,
+		"Hello\nthere\n\n|":               1,
+		"Left Right\n":                    4,
+		"| Hello":                         0,
+		"b\">":                            0,
+		"y\">":                            0,
+		"logo":                            0,
+		"\u2502":                          0,
+		"References:\n\n[1] https://exam": 1,
+	} {
+		if got := strings.Count(lines, want); got != n {
+			t.Errorf("%q occurs %d times, want %d", want, got, n)
+		}
+	}
+	// A cell over two columns must not move the next one.
+	at := func(cell string) int {
+		before, _, _ := strings.Cut(out, cell)
+		return len(before) - strings.LastIndex(before, "\n")
+	}
+	if at("| Credit") != at("| 480.00") {
+		t.Error("the total is not in the Credit column")
+	}
+	if t.Failed() {
+		t.Log(out[:min(len(out), 1500)])
 	}
 }
 

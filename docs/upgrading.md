@@ -8,11 +8,16 @@ on its output.
 
 When a message has both an HTML and a plain version, `text` returns the HTML
 converted to text. Before, it returned the plain version, which in some mail is
-only a stub or has errors in it. The plain version still comes back when it is
-longer and has no style sheets or tags in it. `show` returns it in every case.
+only a stub or has errors in it. The plain version still comes back when it has
+at least twice as much text, or when the HTML has none. `show` returns it in
+every case.
+
+Converted HTML can contain text that a mail program hides from the reader. It
+stays inside the untrusted-content markers, like the rest of the message.
 
 Links in converted HTML are numbered, and their addresses are listed at the
-end of the result. Long runs of spaces are cut.
+end of the result. In tables with data, each cell starts with a `|`. Long runs
+of spaces are cut.
 
 The headers and the part list have a simpler format. They no longer follow the
 text output of notmuch, with lines such as `header{` and `part{ ID: 1`.

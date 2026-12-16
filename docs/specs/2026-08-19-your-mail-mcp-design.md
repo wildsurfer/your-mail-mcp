@@ -295,20 +295,25 @@ the other parts, and after that the HTML bodies converted through w3m. Where a
 converted HTML is returned. Of 607 such messages from December 2026, 38 had a
 plain version with less than half the words of the HTML, often one sentence or
 a request to open the message in a browser, and others had wrong amounts or
-style sheets in it. The plain version is returned instead when it is longer in
-bytes than the converted text with its links, because some newsletters put only
-a preview into the HTML, and when the HTML is blank or w3m fails. Entities are
-decoded and filler is cut before the comparison. A plain version with style
-rules or tags in it never wins by length: one support desk puts over 2 KB of
-CSS in front of every answer. With no plain version, a w3m failure returns the
-markup. Which parts are versions of each other is read from the MIME structure
-in notmuch's JSON, never from the body text, because a sender can type anything
+style sheets in it. The plain version is returned instead when it has at least
+twice as much text, because some newsletters put only a preview into the HTML,
+and when the HTML has no text or w3m fails. Text here means letters, digits and
+symbols. Addresses do not count, because one tracking link can be longer than a
+whole message, and neither does punctuation. A plain version with style rules
+or tags in it never wins by length: one support desk puts over 2 KB of CSS in
+front of every answer. With no plain version, a w3m failure returns the markup.
+Which parts are versions of each other is read from the MIME structure in
+notmuch's JSON, never from the body text, because a sender can type anything
 there. Links in the converted text are numbered, and their addresses stand in
-one list at the end. Table tags are replaced before the conversion, rows by
-blocks and cells by spaces: w3m drops the text of nested tables after about the
-hundredth, and mail uses tables for layout. The padding w3m adds is cut: spaces
-at the end of a line, runs of spaces or rules longer than 64, and repeated
-blank lines. Shorter runs stay, because they show the levels of a quoted reply.
+one list at the end. w3m drops the text of nested tables after about the
+hundredth, and mail uses tables for layout, so the rows of layout tables become
+blocks and their cells words on one line. A table counts as data when it has no
+other table inside and at least two of its rows have text in two cells or more.
+It keeps its columns, and each cell starts with a `|`: without that an empty
+cell cannot be seen, and a credit reads like a debit. Images without a
+description are left out. The padding w3m adds is cut: spaces at the end of a
+line, runs of spaces or rules longer than 64, and repeated blank lines. Shorter
+runs stay, because they show the levels of a quoted reply.
 
 Four rules apply to all of them, each implemented in exactly one place so no
 individual tool can forget it:
