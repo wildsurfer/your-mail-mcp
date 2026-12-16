@@ -296,7 +296,11 @@ HTML part is left out only when it is an attachment, or when its
 part can be a stub that asks to open the message in a browser; the tool
 description sends the client to `show` with `html` then. The decision reads
 the MIME structure from notmuch's JSON, never the body text, because a sender
-can type anything there. When w3m fails, `text` returns the markup.
+can type anything there. When w3m fails, `text` returns the markup. Links in
+the converted text are numbered, and their addresses stand in one list at the
+end. The padding w3m adds is cut: spaces at the end of a line, runs longer
+than 64, and repeated blank lines. Shorter runs stay, because they show the
+levels of a quoted reply.
 
 Four rules apply to all of them, each implemented in exactly one place so no
 individual tool can forget it:

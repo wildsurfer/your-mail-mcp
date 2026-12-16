@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -684,6 +685,40 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 // w3m (0.5.6) defaults to UTF-8 already, so this passes here either way;
 // see the report for the container reproduction that actually exercises the
 // -I/-O UTF-8 flags this test cannot distinguish on its own.
+func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
+	if _, err := exec.LookPath("w3m"); err != nil {
+		t.Skip("w3m not on PATH")
+	}
+	filler := strings.Repeat("&#847;&zwnj;&nbsp;", 100)
+	out := htmlToText(context.Background(), `<div>Preheader`+filler+`end</div><p>tail&nbsp;&nbsp;&nbsp;</p>
+<table width="100%"><tr><td align="center">Centred</td><td align="right">Right</td></tr></table>
+<p>Fill out the <a href="https://example.com/book?id=1">booking form</a>.</p><br><br><br><br>
+<p>level0</p><blockquote>level1<blockquote>level2<blockquote>level3</blockquote></blockquote></blockquote>`)
+
+	for _, want := range []string{"[1]booking form", "[1] https://example.com/book?id=1", "Preheader  end", "Centred  Right"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if len(line) > 200 || line != strings.TrimRight(line, " \u00a0") {
+			t.Errorf("a line of %d bytes still has padding: %q", len(line), line)
+		}
+	}
+	if strings.Contains(out, "\n\n\n") {
+		t.Errorf("more than one blank line in a row:\n%q", out)
+	}
+	// The levels of a quoted reply show only as indentation.
+	last := -1
+	for _, level := range []string{"level0", "level1", "level2", "level3"} {
+		m := regexp.MustCompile(`(?m)^( *)` + level + `$`).FindStringSubmatch(out)
+		if m == nil || len(m[1]) <= last {
+			t.Fatalf("%s is not indented deeper than the level before it:\n%s", level, out)
+		}
+		last = len(m[1])
+	}
+}
+
 func TestTextToolHandlesUTF8(t *testing.T) {
 	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {cyrillicFixture}})
 	s := newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
