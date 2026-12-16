@@ -749,11 +749,11 @@ func TestHTMLToTextKeepsTextInManyTables(t *testing.T) {
 		t.Skip("w3m not on PATH")
 	}
 	var b strings.Builder
-	b.WriteString("<TABLE width='100%'>\n<tbody><tr><td>")
+	b.WriteString("<TABLE width='100%'>\n<TR><TD>")
 	for i := range 80 {
-		fmt.Fprintf(&b, `<TABLE><TR><TD><table class="a"><tr><th>Item%d</th><td>Price%d</td></tr></table></TD></TR></TABLE>`, i, i)
+		fmt.Fprintf(&b, `<TABLE><TR><TD><TABLE class="a"><TR><TH>Item%d</TH><TD>Price%d</TD></TR></TABLE></TD></TR></TABLE>`, i, i)
 	}
-	b.WriteString("</td></tr></tbody></TABLE>")
+	b.WriteString("</TD></TR></TABLE>")
 	out, err := htmlToText(context.Background(), b.String())
 	if err != nil {
 		t.Fatal(err)
