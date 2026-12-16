@@ -65,7 +65,8 @@ Download `contrib/mutt_oauth2.py` from https://github.com/muttmua/mutt to
    default also asks for POP and for sending mail as you, which a read-only
    mirror has no use for.
 
-Create the token once, on a machine with a browser:
+Create the token once, on a machine with a browser and Python 3.12 or newer
+(older versions stop with a syntax error in the helper):
 
 ```sh
 TZ=UTC python3 oauth/mutt_oauth2.py oauth/token.txt --authorize --authflow devicecode
@@ -77,10 +78,11 @@ local time, and the container runs in UTC. A token file written on a
 machine an hour ahead of UTC makes the container keep using an expired
 token for that hour, and every sync in it fails to log in.
 
-Answer `microsoft`, `devicecode` and your address; then open the URL it
-prints and enter the code. Afterwards every call without `--authorize`
-prints a current access token, refreshing it when needed. That is what
-`pass_cmd` runs. The helper refuses a token file whose mode is not `600`.
+Answer `microsoft`, `devicecode` and your address, and press Enter at
+`Client secret`; then open the URL it prints and enter the code. Afterwards
+every call without `--authorize` prints a current access token, refreshing it
+when needed. That is what `pass_cmd` runs. The helper refuses a token file
+whose mode is not `600`.
 
 ## Account file
 
@@ -141,6 +143,9 @@ REMOTE_HOST=mailhost
 REMOTE_DIR=/srv/your-mail-mcp
 REMIND_DAYS=27
 ```
+
+`REMOTE_HOST` must log in as uid 1000 or root, because the Run section gives
+`oauth/` on the server to uid 1000 with mode 700.
 
 The server needs no restart: mbsync runs `pass_cmd` on every connection and
 reads the new file on the next sync.
