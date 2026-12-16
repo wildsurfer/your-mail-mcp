@@ -662,10 +662,21 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 		{"two-alternatives", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\npreview\r\n"),
 			strings.ReplaceAll(multi("alternative", "Content-Type: text/plain\r\n\r\n \r\n", htmlPart), "Balternative", "Bsecond")),
 			[]string{"whole article", "HTMLBODY"}, "preview"},
-		{"picture", multi("alternative", "Content-Type: text/plain\r\n\r\n<b>10% off</b>\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/sale'><img src='https://example.com/a.png'></a>\r\n"),
+		// Pictures, links of any kind and a line are no text.
+		{"picture", multi("alternative", "Content-Type: text/plain\r\n\r\n<b>10% off</b>\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/sale'><img src='https://example.com/a.png'></a><hr><a href='mailto:unsubscribe-1234567890@example.com?subject=no more'><img src='b.png'></a><a href='tel:+441234567890'><img src='c.png'></a>\r\n"),
 			[]string{"10% off"}, "converted"},
-		// A plain version with a longer footer and a line is still a copy.
-		{"footer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY with a few more words and unsubscribe here\r\n"+strings.Repeat("-", 200)+"\r\n", htmlPart),
+		// Chinese text can follow an address without a space.
+		{"chinese", multi("alternative", "Content-Type: text/plain; charset=utf-8\r\n\r\n\u77ed\u77ed\r\n", "Content-Type: text/html; charset=utf-8\r\n\r\n<p>https://example.com/a\u3002\u8bf7\u5728\u5468\u4e94\u4e4b\u524d</p>\r\n"),
+			[]string{"\u8bf7\u5728\u5468\u4e94"}, "\u77ed"},
+		// A log can fill a page, so files come after the body.
+		{"log", multi("mixed", "Content-Type: text/plain; name=a.log\r\nContent-Disposition: inline; filename=a.log\r\n\r\nlogline\r\n", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", htmlPart)),
+			[]string{"HTMLBODY with a few more words\n\n[part 2: a.log, text/plain]\nlogline"}, "PLAINBODY"},
+		{"attached-html", multi("mixed", htmlPart, multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Disposition: attachment; filename=a.html\r\n"+htmlPart)),
+			[]string{"HTMLBODY", "PLAINBODY", "[attachment 5: a.html, text/html]"}, "<p>"},
+		{"amp-only", "Content-Type: text/x-amp-html\r\n\r\n<p>AMP</p>\r\n",
+			[]string{"[part 1: text/x-amp-html]"}, "<p>"},
+		// A plain version with a longer footer, an address and a line is still a copy.
+		{"footer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY with a few more words and unsubscribe here\r\nmailto:a@example.com?subject="+strings.Repeat("%20x", 99)+"\r\n"+strings.Repeat("-", 200)+"\r\n", htmlPart),
 			[]string{"HTMLBODY"}, "PLAINBODY"},
 		{"emoji-plain", multi("alternative", "Content-Type: text/plain; charset=utf-8\r\n\r\n\U0001F44D\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
 			[]string{"\U0001F44D"}, "converted"},
@@ -693,8 +704,13 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 		{"invite", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/x-amp-html\r\n\r\n<p>AMP</p>\r\n", htmlPart,
 			"Content-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\n"), "Content-Type: application/pdf; name=a.pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n"),
 			[]string{"HTMLBODY", "BEGIN:VCALENDAR", "[attachment 7: a.pdf, application/pdf]"}, "AMP"},
-		{"forwarded", multi("mixed", "Content-Type: text/plain\r\n\r\nsee below\r\n", "Content-Type: message/rfc822\r\n\r\nFrom: Carol <carol@example.com>\r\nSubject: inner\r\n\r\ninner body\r\n"),
-			[]string{"see below", "From: Carol <carol@example.com>\nSubject: inner", "inner body"}, "converted"},
+		// The part numbers show which message a body belongs to, and a line break
+		// in a subject makes no second header.
+		{"forwarded", multi("mixed", "Content-Type: text/plain\r\n\r\nsee below\r\n", "Content-Type: message/rfc822\r\n\r\nFrom: Carol <carol@example.com>\r\nSubject: =?utf-8?q?inner=0AFrom=3A_boss?=\r\n\r\ninner body\r\n"),
+			[]string{"see below", "[part 3: message/rfc822]\nFrom: Carol <carol@example.com>\nSubject: inner From: boss\n", "inner body"}, "converted"},
+		// What was forwarded next to the plain version is in no other version.
+		{"forwarded-in-plain", multi("alternative", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: message/rfc822\r\n\r\nSubject: inner\r\n\r\ninner body\r\n"), htmlPart),
+			[]string{"HTMLBODY", "inner body"}, "PLAINBODY"},
 		// An attached page is a file, and attachment returns it.
 		{"html-attachment", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n",
 			"Content-Type: text/html; name=a.html\r\nContent-Disposition: attachment; filename=a.html\r\n\r\n"+html),
@@ -757,6 +773,24 @@ func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 	}
 }
 
+// The walk asks at every level of a message whether there is a body below. With
+// the whole body read each time, this one took over ten seconds.
+func TestNestedMessageIsReadOnce(t *testing.T) {
+	var v any = map[string]any{"id": 1.0, "content-type": "text/html", "content": strings.Repeat("- ", 1<<20) + "end"}
+	for range 500 {
+		v = map[string]any{"content-type": "multipart/alternative", "content": []any{v}}
+	}
+	start := time.Now()
+	r := readable{preferHTML: true}
+	r.walk(v, false, false)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("the walk took %s", d)
+	}
+	if !strings.HasSuffix(r.html.String(), "end\n") {
+		t.Error("the body is missing")
+	}
+}
+
 // An empty cell has to stay visible: without it a refund reads like a charge.
 // w3m also drops the text of nested tables after about the hundredth inside one
 // outer table, and a receipt lost its total that way.
@@ -768,20 +802,20 @@ func TestHTMLToTextKeepsColumns(t *testing.T) {
 <TR><TD width="900"><P class="MsoNormal">1 Oct</P></TD><TD><div>500.00</div></TD><TD></TD></TR>
 <tr><td title="x>y">2 Oct<br>late</td><td>&nbsp;</td><td><a href="https://example.com/r">20.00</a></td></tr>
 <tr><td colspan="2">Total</td><td>480.00</td></tr></TABLE>`
-	layout := `<table><tr><td>&nbsp;</td><td>Hello</td></tr><tr><td><img src="logo.png"></td><td>there</td></tr></table>`
+	layout := `<table><tr><td>&#8203;&#160;</td><td>Hello</td></tr><tr><td><img src="logo.png">&#160;</td><td>there</td></tr></table>`
 	// Rows of the outer table, which is layout because it has tables inside.
 	sides := strings.Repeat("<TR><TD>Left</TD><TD>Right</TD></TR>", 2)
 	out, err := htmlToText(context.Background(), "<table>"+sides+"<tr><td>"+layout+strings.Repeat(statement, 120)+"</td></tr>"+sides+"</table>")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := regexp.MustCompile(` +`).ReplaceAllString(out, " ")
+	lines := regexp.MustCompile(`[ \x{A0}]+`).ReplaceAllString(out, " ")
 	for want, n := range map[string]int{
 		"| Date | Debit | Credit\n":       120,
 		"| 1 Oct | 500.00 |\n":            120,
 		"| 2 Oct late | | [":              120,
 		"| Total | 480.00\n":              120,
-		"Hello\nthere\n\n|":               1,
+		"Hello\n there\n\n|":              1,
 		"Left Right\n":                    4,
 		"| Hello":                         0,
 		"b\">":                            0,
@@ -801,6 +835,15 @@ func TestHTMLToTextKeepsColumns(t *testing.T) {
 	}
 	if at("| Credit") != at("| 480.00") {
 		t.Error("the total is not in the Credit column")
+	}
+	// Some senders put every value into a table of its own.
+	cell := regexp.MustCompile(`(?i)(<t[dh][^>]*>)(.*?)(</t[dh]>)`)
+	if out, err = htmlToText(context.Background(), cell.ReplaceAllString(`<table><tr><th>Date</th><th>Debit</th><th>Credit</th></tr>
+<tr><td>1 Oct</td><td></td><td>500.00</td></tr><tr><td>2 Oct</td><td>20.00</td><td></td></tr></table><td>Above</td><td>Below</td>`, "$1<table><tbody><tr><td><b>$2</b></td></tr></tbody></table>$3")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "| 20.00") || at("| Credit") != at("| 500.00") || at("| Debit") != at("| 20.00") || !strings.Contains(out, "Above\n") {
+		t.Error("values in tables of their own are not in their columns")
 	}
 	if t.Failed() {
 		t.Log(out[:min(len(out), 1500)])

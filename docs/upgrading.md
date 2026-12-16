@@ -9,8 +9,11 @@ on its output.
 When a message has both an HTML and a plain version, `text` returns the HTML
 converted to text. Before, it returned the plain version, which in some mail is
 only a stub or has errors in it. The plain version still comes back when it has
-at least twice as much text, or when the HTML has none. `show` returns it in
-every case.
+at least twice as much text and no style sheets or tags in it, when the HTML has
+no text, or when w3m is missing or fails. `show` returns it in every case.
+
+Files and invites come after the body. A binary outside the container needs w3m
+to convert HTML.
 
 Converted HTML can contain text that a mail program hides from the reader. It
 stays inside the untrusted-content markers, like the rest of the message.

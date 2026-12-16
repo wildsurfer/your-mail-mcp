@@ -289,8 +289,11 @@ block: where a message shows no body text, or only part of it, call `text`
 for it, and if that returns no more, set `html`. `search` still matches words
 in HTML bodies, because notmuch indexes them either way.
 
-`text` returns the headers, the text parts with their part numbers, a list of
-the other parts, and after that the HTML bodies converted through w3m. Where a
+`text` returns the headers, the plain bodies with their part numbers, the HTML
+bodies converted through w3m, and then files, invites and a list of the other
+parts. Files come last because a log can fill a whole page. A forwarded message
+starts with its own part number and headers, and counts as a message of its own
+when versions are compared. Where a
 `multipart/alternative` holds the same text as plain text and as HTML, only the
 converted HTML is returned. Of 607 such messages from December 2026, 38 had a
 plain version with less than half the words of the HTML, often one sentence or
@@ -309,11 +312,13 @@ one list at the end. w3m drops the text of nested tables after about the
 hundredth, and mail uses tables for layout, so the rows of layout tables become
 blocks and their cells words on one line. A table counts as data when it has no
 other table inside and at least two of its rows have text in two cells or more.
+A table that only wraps one value does not count as a table inside.
 It keeps its columns, and each cell starts with a `|`: without that an empty
 cell cannot be seen, and a credit reads like a debit. Images without a
-description are left out. The padding w3m adds is cut: spaces at the end of a
-line, runs of spaces or rules longer than 64, and repeated blank lines. Shorter
-runs stay, because they show the levels of a quoted reply.
+description are left out. An `<hr>` becomes `---`, because w3m draws it over the
+whole page, about 6 KB each. The padding w3m adds is cut: spaces at the end of a
+line, runs of spaces longer than 64, and repeated blank lines. Shorter runs
+stay, because they show the levels of a quoted reply.
 
 Four rules apply to all of them, each implemented in exactly one place so no
 individual tool can forget it:

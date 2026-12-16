@@ -837,7 +837,7 @@ func (s *Server) textTool(ctx context.Context, _ *mcp.CallToolRequest, a idArgs)
 		r.walk(v, false, false)
 		text, _ = htmlToText(ctx, r.html.String())
 	}
-	return page(r.text.String()+text, a.Offset, byteLimit(a.Limit)), nil, nil
+	return page(r.text.String()+text+r.rest.String(), a.Offset, byteLimit(a.Limit)), nil, nil
 }
 
 // readable collects what text returns for one message. The decisions read the
@@ -848,8 +848,9 @@ func (s *Server) textTool(ctx context.Context, _ *mcp.CallToolRequest, a idArgs)
 // per part, up to a cap, if that shows up in real mail.
 type readable struct {
 	preferHTML bool
-	text       strings.Builder // headers, plain bodies and the list of other parts
+	text       strings.Builder // headers and plain bodies
 	html       strings.Builder // HTML bodies, for one w3m run: a hostile message can hold thousands
+	rest       strings.Builder // files, invites and other parts, last because a log can fill a page
 	replaced   strings.Builder // plain bodies left out because the HTML says the same
 }
 
@@ -870,19 +871,24 @@ func (r *readable) walk(v any, noPlain, noHTML bool) {
 	if headers, ok := t["headers"].(map[string]any); ok {
 		for _, name := range []string{"From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date"} {
 			if value, ok := headers[name].(string); ok {
-				fmt.Fprintf(&r.text, "%s: %s\n", name, value)
+				// A sender can encode a line break and fake a header with it.
+				fmt.Fprintf(&r.text, "%s: %s\n", name, strings.Join(strings.Fields(value), " "))
 			}
 		}
 		if tags, ok := t["tags"].([]any); ok && len(tags) > 0 {
 			fmt.Fprintf(&r.text, "Tags: %s\n", strings.Trim(fmt.Sprint(tags), "[]"))
 		}
 		r.text.WriteString("\n")
-		r.walk(t["body"], noPlain, noHTML)
+		// A forwarded message is no copy of the one around it.
+		r.walk(t["body"], false, false)
 		return
 	}
 	ctype, _ := t["content-type"].(string)
 	ctype = strings.ToLower(ctype) // notmuch prints it as the sender wrote it
 	if parts, ok := t["content"].([]any); ok {
+		if ctype == "message/rfc822" {
+			fmt.Fprintf(&r.text, "[part %v: %s]\n", t["id"], ctype)
+		}
 		if ctype != "multipart/alternative" {
 			r.walk(parts, noPlain, noHTML)
 			return
@@ -900,25 +906,30 @@ func (r *readable) walk(v any, noPlain, noHTML bool) {
 		kind = "attachment"
 	}
 	if name, _ := t["filename"].(string); name != "" {
-		label = name + ", " + ctype
+		label = strings.Join(strings.Fields(name), " ") + ", " + ctype
 	}
 	content, _ := t["content"].(string)
+	out := &r.rest
+	if kind == "part" && label == "text/plain" {
+		out = &r.text
+	}
 	switch {
 	case kind == "part" && ctype == "text/html":
 		if !noHTML && hasBody(t, ctype) {
 			fmt.Fprintf(&r.html, "<p>Part %v, converted from HTML:</p>\n%s\n", t["id"], content)
 		}
-	case kind == "part" && ctype == "text/x-amp-html":
 	case kind == "part" && ctype == "text/plain" && noPlain:
 		r.replaced.WriteString(content)
-	case content == "" || ctype == "text/html":
-		fmt.Fprintf(&r.text, "[%s %v: %s]\n\n", kind, t["id"], label)
+	case content == "" || strings.HasSuffix(ctype, "html"): // also AMP and watch versions
+		fmt.Fprintf(out, "[%s %v: %s]\n\n", kind, t["id"], label)
 	default:
-		fmt.Fprintf(&r.text, "[%s %v: %s]\n%s\n\n", kind, t["id"], label, content)
+		fmt.Fprintf(out, "[%s %v: %s]\n%s\n\n", kind, t["id"], label, content)
 	}
 }
 
-// hasBody reports whether v holds a body of the given type with text in it.
+// hasBody reports whether v holds a body of the given type with text in it,
+// forwarded messages left out. It keeps the answer in the part, because walk
+// asks again at every level and a hostile message can have hundreds.
 func hasBody(v any, ctype string) bool {
 	switch t := v.(type) {
 	case []any:
@@ -926,10 +937,16 @@ func hasBody(v any, ctype string) bool {
 	case map[string]any:
 		text, ok := t["content"].(string)
 		if !ok {
-			return hasBody(t["body"], ctype) || hasBody(t["content"], ctype)
+			return hasBody(t["content"], ctype)
 		}
 		ct, _ := t["content-type"].(string)
-		return strings.EqualFold(ct, ctype) && !attached(t) && textLen(text) > 0
+		if !strings.EqualFold(ct, ctype) || attached(t) {
+			return false
+		}
+		if _, ok := t["has text"]; !ok {
+			t["has text"] = strings.ContainsFunc(text, isText)
+		}
+		return t["has text"] == true
 	}
 	return false
 }
@@ -940,16 +957,20 @@ func attached(part map[string]any) bool {
 }
 
 // notText matches addresses, and the lines and link numbers that the
-// conversion adds.
-var notText = regexp.MustCompile(`(?m)\w+://\S+|\[\d+\]|^(?:Part \S+ converted from HTML|References):$`)
+// conversion adds. An address ends at the first character outside ASCII,
+// because Chinese text can follow it without a space.
+var notText = regexp.MustCompile(`(?m)(?:\w+://|mailto:|tel:)[!-~]+|\[\d+\]|^(?:Part \S+ converted from HTML|References):$`)
 
-// textLen counts the letters, digits and symbols such as emoji in a text. It
-// leaves out addresses, since one tracking link can be longer than the text
-// around it, and punctuation, since plain mail draws its lines with it.
+// isText reports whether r is a letter, a digit or a symbol such as an emoji.
+// Plain mail draws its lines with punctuation, so that is no text.
+func isText(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.So) }
+
+// textLen counts the text in a body. It leaves out addresses, since one
+// tracking link can be longer than the text around it.
 func textLen(text string) int {
 	n := 0
 	for _, r := range html.UnescapeString(notText.ReplaceAllString(text, "")) {
-		if unicode.In(r, unicode.L, unicode.N, unicode.So) {
+		if isText(r) {
 			n++
 		}
 	}
@@ -963,7 +984,6 @@ func textLen(text string) int {
 var (
 	lineTail   = regexp.MustCompile(`[\p{Zs}\p{Cf}\x{34F}]+\n`)
 	padding    = regexp.MustCompile(`[\p{Zs}\p{Cf}\x{34F}]{65,}`)
-	ruler      = regexp.MustCompile(`[\x{2500}\x{2501}]{65,}`) // an <hr> is as wide as the page
 	blankLines = regexp.MustCompile(`\n{3,}`)
 )
 
@@ -980,7 +1000,11 @@ var (
 	cellTag  = regexp.MustCompile(`(?i)</?t[dh]` + tagEnd)
 	blockTag = regexp.MustCompile(`(?i)</?(?:p|div|br|hr|center|h[1-6]|ul|ol|li)` + tagEnd)
 	cellSpan = regexp.MustCompile(`(?i)\b(?:col|row)span\s*=\s*["']?\d+["']?`)
-	blank    = regexp.MustCompile(`<[^>]*>|&nbsp;|[\s\p{Zs}]`)
+	anyTag   = regexp.MustCompile(`<[^>]*>`)
+	hrTag    = regexp.MustCompile(`(?i)<hr` + tagEnd)
+	// oneCell matches a table that only wraps one value.
+	oneCell = regexp.MustCompile(`(?i)<table` + tagEnd + `\s*(?:<tbody` + tagEnd + `)?\s*<tr` + tagEnd + `\s*<t[dh]` + tagEnd +
+		`((?:[^<]|</?(?:a|b|br|div|font|i|p|span|strong)` + tagEnd + `)*)</t[dh]>\s*</tr>\s*(?:</tbody>)?\s*</table>`)
 )
 
 // flattenTables prepares the tables of a mail for w3m, which drops the text of
@@ -992,6 +1016,10 @@ func flattenTables(markup string) string {
 		s = rowTag.ReplaceAllString(tableTag.ReplaceAllString(s, "<${1}div>"), "<${1}div>")
 		return cellTag.ReplaceAllString(s, " ")
 	}
+	// Some senders put every value of a statement into a table of its own.
+	markup = oneCell.ReplaceAllString(markup, "<div>$1</div>")
+	// w3m draws a line over the whole page, about 6 KB each.
+	markup = hrTag.ReplaceAllString(markup, "<div>---</div>")
 	var b strings.Builder
 	tags, done := tableTag.FindAllStringIndex(markup, -1), 0
 	for i := 1; i < len(tags); i++ {
@@ -1020,7 +1048,7 @@ func hasColumns(table string) bool {
 	for _, row := range rowTag.Split(table, -1) {
 		cells := 0
 		for _, cell := range cellTag.Split(row, -1) {
-			if blank.ReplaceAllString(cell, "") != "" {
+			if strings.ContainsFunc(html.UnescapeString(anyTag.ReplaceAllString(cell, "")), isText) {
 				cells++
 			}
 		}
@@ -1059,7 +1087,6 @@ func htmlToText(ctx context.Context, markup string) (string, error) {
 	}
 	text := lineTail.ReplaceAllString(string(out), "\n")
 	text = padding.ReplaceAllString(text, "  ")
-	text = ruler.ReplaceAllString(text, "\u2501\u2501\u2501")
 	return blankLines.ReplaceAllString(text, "\n\n"), nil
 }
 
