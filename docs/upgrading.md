@@ -1,24 +1,27 @@
-# Upgrading from 0.4.x
+# Upgrading from 0.5.x
 
-Nothing to do. Pull the image and restart; the accounts file, the environment
-variables and the tools are the same.
+Pull the image or download the new binary, and restart. The accounts file, the
+environment variables and the index stay as they are.
 
-Three things change by themselves after the upgrade.
+Three tools answer differently, which can affect a script or a prompt that
+depends on their output.
 
-The socket for local clients moves from `mcp.sock` in the index volume to
-`/tmp/your-mail-mcp.sock` inside the container, because Docker Desktop cannot
-bind a Unix socket in a bind-mounted host directory. A `stdio` session started
-with `docker exec` finds the new path by itself. The old `mcp.sock` file in the
-index volume is not used any more and can be deleted.
+`show` and `thread` leave HTML bodies out. They return the headers, the
+plain-text body and the list of parts, and a reply that left an HTML body out
+starts with a note that says so. Set `html` to true to get the markup as
+before.
 
-A folder that is deleted or renamed on the server no longer makes every later
-sync of its account fail. The local copy of the folder stays, with its mail.
-Only an empty local folder whose server folder is gone is removed. An account
-that fails today with "far side box ... cannot be opened anymore" recovers on
-the first pass after the upgrade.
+`text` adds every HTML body that has no plain version, converted to text, after
+the plain text. Before, it skipped the HTML body of a message that also had a
+plain footer or a `.txt` attachment. In HTML messages it also keeps the headers
+as they are, with the sender's address.
 
-HTTP sessions are stateless now, which the ChatGPT app needs to connect.
+`show` and `text` no longer have the `include_excluded` parameter. They read
+one message by its id, also from junk and trash, so it never had an effect
+there. A call that still sends it fails with `unexpected additional
+properties`. A client that keeps an old copy of the tool list has to load the
+list again. The other tools that had the parameter keep it.
 
-New in this release, and off unless you set them: `pass_cmd` and `auth_mechs`
-on an account. See [the accounts file](reference.md#the-accounts-file) for
-what they do.
+Coming from 0.4.x, read
+[the notes for that upgrade](https://github.com/wildsurfer/your-mail-mcp/blob/v0.5.1/docs/upgrading.md)
+too.
