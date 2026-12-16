@@ -7,8 +7,12 @@ services:
   greenmail:
     image: greenmail/standalone:latest
     environment:
+      # STARTTLS off: GreenMail offers it since 2.1.16 with a self-signed
+      # certificate, and Go's smtp.SendMail upgrades whenever it is offered,
+      # so seeding would fail the certificate check.
       GREENMAIL_OPTS: >-
-        -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.setup.test.all -Dgreenmail.setup.starttlsenabled=false
+        -Dgreenmail.hostname=0.0.0.0
         -Dgreenmail.users=tester:secret
     ports:
       - "127.0.0.1:13025:3025"   # SMTP, for seeding from the test
