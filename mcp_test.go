@@ -66,7 +66,7 @@ const alternativeFixture = "From: alice@example.com\r\n" +
 	"--BOUND\r\n" +
 	"Content-Type: text/html; charset=utf-8\r\n" +
 	"\r\n" +
-	"<html><body>HTMLVERSION</body></html>\r\n" +
+	"<html><body>HTMLVERSION with a few more words</body></html>\r\n" +
 	"--BOUND--\r\n"
 
 // cyrillicFixture covers N2: w3m in a slim Debian image (no UTF-8 locale)
@@ -601,11 +601,11 @@ func TestTextToolReturnsAlternativeBodyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := resultText(t, res)
-	if !strings.Contains(body, "PLAINVERSION") {
-		t.Errorf("text is missing the plain rendition: %s", body)
+	if !strings.Contains(body, "HTMLVERSION") {
+		t.Errorf("text is missing the html rendition: %s", body)
 	}
-	if strings.Contains(body, "HTMLVERSION") {
-		t.Errorf("text returned the html rendition too, doubling the content: %s", body)
+	if strings.Contains(body, "PLAINVERSION") {
+		t.Errorf("text returned the plain rendition too, doubling the content: %s", body)
 	}
 }
 
@@ -615,7 +615,7 @@ func TestTextToolReturnsAlternativeBodyOnce(t *testing.T) {
 // typed into the HTML made it skip the HTML body. show leaves HTML out, so
 // the model had no body from either tool.
 func TestTextToolFindsTheHTMLBody(t *testing.T) {
-	const html = "<html><body><p>HTMLBODY</p></body></html>\r\n"
+	const html = "<html><body><p>HTMLBODY with a few more words</p></body></html>\r\n"
 	const htmlPart = "Content-Type: text/html; charset=utf-8\r\n\r\n" + html
 	msg := func(id, rest string) string {
 		return "From: Alice <alice@example.com>\r\nTo: me@work\r\nSubject: " + id + "\r\nMessage-ID: <" + id + "@example.com>\r\n" +
@@ -642,22 +642,40 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 		// Each body is named by the part it came from. The rule w3m draws for
 		// <hr> is as wide as -cols, about 6 KB, so it is no separator.
 		{"two-html", multi("mixed", htmlPart, strings.Replace(htmlPart, "HTMLBODY", "OTHERBODY", 1)),
-			[]string{"Part 2:\n\nHTMLBODY", "Part 3:\n\nOTHERBODY"}, "\u2501"},
+			[]string{"Part 2, converted from HTML:\n\nHTMLBODY", "Part 3, converted from HTML:\n\nOTHERBODY"}, "\u2501"},
 		{"typed-header", "Content-Type: text/html\r\n\r\n<p>HTMLBODY</p><pre>\r\nContent-type: text/plain\r\n</pre>\r\n",
 			[]string{"HTMLBODY"}, "<p>"},
 		{"upper-html", "Content-Type: TEXT/HTML\r\n\r\n" + html,
 			[]string{"HTMLBODY", "alice@example.com"}, "<p>"},
 		{"upper-plain", "Content-Type: TEXT/PLAIN\r\n\r\nwrite to <bob@example.com>\r\nsecond line\r\n",
 			[]string{"write to <bob@example.com>\nsecond line"}, "converted"},
-		// The plain rendition covers the HTML even when the HTML sits deeper,
-		// which is how mail with inline images is built.
+		// The HTML replaces the plain rendition even when it sits deeper, which
+		// is how mail with inline images is built.
 		{"nested", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", multi("related", htmlPart)),
 			"Content-Type: text/plain\r\n\r\nfooter\r\n"),
-			[]string{"PLAINBODY", "footer"}, "HTMLBODY"},
+			[]string{"HTMLBODY", "footer"}, "PLAINBODY"},
+		// Some newsletters put only a preview into the HTML.
+		{"longer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", htmlPart),
+			[]string{"whole article whole article"}, "HTMLBODY"},
+		// Plain text that is long only because of filler is not longer.
+		{"filler-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY"+strings.Repeat(" &zwnj;&nbsp;&#847;", 100)+"\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"blank-html", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/html\r\n\r\n&nbsp;\r\n"),
+			[]string{"PLAINBODY"}, "converted"},
+		{"empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\nok\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
+			[]string{"\nok\n"}, "converted"},
+		{"nested-mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", multi("mixed", htmlPart, "Content-Type: text/plain\r\n\r\nfooter\r\n")),
+			[]string{"HTMLBODY", "footer"}, "PLAINBODY"},
+		// An invite and a file are no copies of the HTML.
+		{"invite", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/x-amp-html\r\n\r\n<p>AMP</p>\r\n", htmlPart,
+			"Content-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\n"), "Content-Type: application/pdf; name=a.pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n"),
+			[]string{"HTMLBODY", "BEGIN:VCALENDAR", "[attachment 7: a.pdf, application/pdf]"}, "AMP"},
+		{"forwarded", multi("mixed", "Content-Type: text/plain\r\n\r\nsee below\r\n", "Content-Type: message/rfc822\r\n\r\nFrom: Carol <carol@example.com>\r\nSubject: inner\r\n\r\ninner body\r\n"),
+			[]string{"see below", "From: Carol <carol@example.com>\nSubject: inner", "inner body"}, "converted"},
 		// An attached page is a file, and attachment returns it.
 		{"html-attachment", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n",
 			"Content-Type: text/html; name=a.html\r\nContent-Disposition: attachment; filename=a.html\r\n\r\n"+html),
-			[]string{"PLAINBODY"}, "HTMLBODY"},
+			[]string{"PLAINBODY", "[attachment 3: a.html, text/html]"}, "HTMLBODY"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {msg(tc.id, tc.rest)}})
@@ -690,10 +708,13 @@ func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 		t.Skip("w3m not on PATH")
 	}
 	filler := strings.Repeat("&#847;&zwnj;&nbsp;", 100)
-	out := htmlToText(context.Background(), `<div>Preheader`+filler+`end</div><p>tail&nbsp;&nbsp;&nbsp;</p>
+	out, err := htmlToText(context.Background(), `<div>Preheader`+filler+`end</div><p>tail&nbsp;&nbsp;&nbsp;</p>
 <table width="100%"><tr><td align="center">Centred</td><td align="right">Right</td></tr></table>
 <p>Fill out the <a href="https://example.com/book?id=1">booking form</a>.</p><br><br><br><br>
-<p>level0</p><blockquote>level1<blockquote>level2<blockquote>level3</blockquote></blockquote></blockquote>`)
+<p>level0</p><blockquote>level1<blockquote>level2<blockquote>level3</blockquote></blockquote></blockquote><hr>`)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, want := range []string{"[1]booking form", "[1] https://example.com/book?id=1", "Preheader  end", "Centred  Right"} {
 		if !strings.Contains(out, want) {
@@ -928,6 +949,16 @@ func TestTextToolFallsBackWhenW3mUnavailable(t *testing.T) {
 	}
 	if !strings.HasPrefix(body, untrustedOpen) {
 		t.Error("fallback body is not wrapped as untrusted content")
+	}
+
+	// With a plain version there is no need for markup.
+	maildir, _, config = newFixture(t, map[string][]string{"work/INBOX": {alternativeFixture}})
+	s = newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
+	if res, _, err = s.textTool(ctx, nil, idArgs{ID: "alt1@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if body = resultText(t, res); !strings.Contains(body, "PLAINVERSION") || strings.Contains(body, "HTMLVERSION") {
+		t.Errorf("without w3m text should return the plain version: %s", body)
 	}
 }
 

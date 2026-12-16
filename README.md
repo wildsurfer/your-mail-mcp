@@ -301,7 +301,7 @@ Eleven tools, all read-only:
 | `count` | Count the messages matching a query. |
 | `show` | Show one message as JSON: headers, the plain-text body and the list of parts. An HTML body is left out unless `html` is set. |
 | `thread` | Show the whole thread containing a message. Excludes junk/trash replies by default; set `include_excluded` to include them. HTML bodies are left out unless `html` is set. |
-| `text` | Return the plain-text body of one message, converting HTML. |
+| `text` | Return the readable text of one message. HTML is converted, with its links listed at the end. |
 | `folders` | List accounts, their folders, index tags, and each account's last sync and last error. |
 | `refresh` | Sync every folder of one account or all accounts now, then reindex. Waits up to 20 seconds; if the pass is still running it says so. |
 | `status` | Sync health per account: first-sync completion, last sync, messages indexed, errors and backoff. |
@@ -441,6 +441,6 @@ order of how much each buys you.
   what they shell out to.
 - [Running it on a server](docs/server.md): install script, hardening, your
   own domain with Caddy.
-- [Upgrading from 0.5.x](docs/upgrading.md).
+- [Upgrading from 0.6.x](docs/upgrading.md).
 - [Design spec](docs/specs/2026-08-19-your-mail-mcp-design.md) and
   [the survey of email MCP servers](docs/research/email-mcp-landscape.md).

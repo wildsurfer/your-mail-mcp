@@ -31,9 +31,9 @@ lists the accounts and their folders.
 
 `show` returns one message with headers, plain-text body and its attachment
 parts. `thread` returns the whole thread. Both leave HTML bodies out; pass
-`html: true` for the markup. `text` returns the plain-text body with HTML
-converted, which is the cheapest way to read a long message and the way to
-read one that has only an HTML body.
+`html: true` for the markup. `text` is the way to read one message: it
+converts the HTML version and lists its links at the end. The plain-text body
+in `show` can be a stub or differ from the HTML.
 `attachment` returns one part by the part number shown in `show`.
 
 ## When results look incomplete

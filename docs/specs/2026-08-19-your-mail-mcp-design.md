@@ -270,7 +270,7 @@ Eleven tools: the eight from the reference `mailq`, mapped one to one, plus
 | `files` | query, account? | maildir paths, container-internal |
 | `show` | id, html? | one message, headers and body, as JSON |
 | `thread` | id, html?, include_excluded? | the whole thread, as JSON |
-| `text` | id | headers and plain-text body, HTML converted through w3m |
+| `text` | id | headers and readable body, HTML converted through w3m |
 | `count` | query, account? | integer |
 | `folders` | — | accounts, their folders, tags, last sync, last error |
 | `refresh` | account? | number of new messages |
@@ -289,17 +289,22 @@ block: where a message shows no body text, or only part of it, call `text`
 for it, and if that returns no more, set `html`. `search` still matches words
 in HTML bodies, because notmuch indexes them either way.
 
-`text` returns notmuch's text rendering without the `text/html` parts, and
-after it the HTML bodies converted through w3m, each under its part number. An
-HTML part is left out only when it is an attachment, or when its
-`multipart/alternative` also has a plain part that is not blank. That plain
-part can be a stub that asks to open the message in a browser; the tool
-description sends the client to `show` with `html` then. The decision reads
-the MIME structure from notmuch's JSON, never the body text, because a sender
-can type anything there. When w3m fails, `text` returns the markup. Links in
+`text` returns the headers, the text parts with their part numbers, a list of
+the other parts, and after that the HTML bodies converted through w3m. Where a
+`multipart/alternative` holds the same text as plain text and as HTML, only
+the converted HTML is returned. Of 607 such messages from December 2026, 38
+had a plain version with less than half the words of the HTML, often one
+sentence or a request to open the message in a browser, and others had wrong
+amounts or style sheets in it. The plain version is returned instead when it
+is longer in bytes than the converted text with its links, because some
+newsletters put only a preview into the HTML, and when w3m fails. Entities are
+decoded and filler is cut before the comparison. With no plain version, a w3m
+failure returns the markup. Which parts are versions of each other is read
+from the MIME structure in notmuch's JSON, never from the body text, because a
+sender can type anything there. Links in
 the converted text are numbered, and their addresses stand in one list at the
-end. The padding w3m adds is cut: spaces at the end of a line, runs longer
-than 64, and repeated blank lines. Shorter runs stay, because they show the
+end. The padding w3m adds is cut: spaces at the end of a line, runs of spaces
+or rules longer than 64, and repeated blank lines. Shorter runs stay, because they show the
 levels of a quoted reply.
 
 Four rules apply to all of them, each implemented in exactly one place so no
