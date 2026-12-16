@@ -294,6 +294,15 @@ func TestLive(t *testing.T) {
 		strings.Contains(out, "<html") {
 		t.Errorf("text did not render the HTML-only message: %s", out)
 	}
+	// show leaves that body out and has to say so. The check reads the JSON
+	// of the notmuch in the image, which can differ from the one on the host.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "show", Arguments: map[string]any{"id": "live3@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note, ok := res.Content[0].(*mcp.TextContent); !ok || len(res.Content) != 2 || note.Text != htmlNote {
+		t.Errorf("show left out an HTML body without the note: %d content items", len(res.Content))
+	}
 
 	out := call("folders", nil)
 	for _, want := range []string{"testbox/INBOX", "last sync", "excluded from search: testbox/Spam"} {

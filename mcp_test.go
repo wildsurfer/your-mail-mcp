@@ -608,6 +608,70 @@ func TestTextToolReturnsAlternativeBodyOnce(t *testing.T) {
 	}
 }
 
+// TestTextToolFindsTheHTMLBody covers messages where a plain part exists and
+// is not the body. text used to look for "Content-type: text/plain" anywhere
+// in notmuch's output, so a footer, an attachment, a blank part or a line
+// typed into the HTML made it skip the HTML body. show leaves HTML out, so
+// the model had no body from either tool.
+func TestTextToolFindsTheHTMLBody(t *testing.T) {
+	const html = "<html><body><p>HTMLBODY</p></body></html>\r\n"
+	const htmlPart = "Content-Type: text/html; charset=utf-8\r\n\r\n" + html
+	msg := func(id, rest string) string {
+		return "From: Alice <alice@example.com>\r\nTo: me@work\r\nSubject: " + id + "\r\nMessage-ID: <" + id + "@example.com>\r\n" +
+			"Date: Tue, 18 Aug 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n" + rest
+	}
+	multi := func(kind string, parts ...string) string {
+		b := "B" + kind
+		return "Content-Type: multipart/" + kind + "; boundary=" + b + "\r\n\r\n--" + b + "\r\n" +
+			strings.Join(parts, "\r\n--"+b+"\r\n") + "\r\n--" + b + "--\r\n"
+	}
+	for _, tc := range []struct {
+		id, rest string
+		want     []string
+		not      string
+	}{
+		{"footer", multi("mixed", htmlPart, "Content-Type: text/plain\r\n\r\nlist <list@example.com>\r\nfooter\r\n"),
+			[]string{"HTMLBODY", "list <list@example.com>\nfooter"}, "<p>"},
+		{"txt-attachment", multi("mixed", htmlPart, "Content-Type: text/plain; name=a.txt\r\nContent-Disposition: attachment; filename=a.txt\r\n\r\nattached\r\n"),
+			[]string{"HTMLBODY", "attached"}, "<p>"},
+		{"blank-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n \r\n", htmlPart),
+			[]string{"HTMLBODY"}, "<p>"},
+		{"typed-header", "Content-Type: text/html\r\n\r\n<p>HTMLBODY</p><pre>\r\nContent-type: text/plain\r\n</pre>\r\n",
+			[]string{"HTMLBODY"}, "<p>"},
+		{"upper-html", "Content-Type: TEXT/HTML\r\n\r\n" + html,
+			[]string{"HTMLBODY", "alice@example.com"}, "<p>"},
+		{"upper-plain", "Content-Type: TEXT/PLAIN\r\n\r\nwrite to <bob@example.com>\r\nsecond line\r\n",
+			[]string{"write to <bob@example.com>\nsecond line"}, "converted"},
+		// The plain rendition covers the HTML even when the HTML sits deeper,
+		// which is how mail with inline images is built.
+		{"nested", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", multi("related", htmlPart)),
+			"Content-Type: text/plain\r\n\r\nfooter\r\n"),
+			[]string{"PLAINBODY", "footer"}, "HTMLBODY"},
+		// An attached page is a file, and attachment returns it.
+		{"html-attachment", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n",
+			"Content-Type: text/html; name=a.html\r\nContent-Disposition: attachment; filename=a.html\r\n\r\n"+html),
+			[]string{"PLAINBODY"}, "HTMLBODY"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {msg(tc.id, tc.rest)}})
+			s := newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
+			res, _, err := s.textTool(context.Background(), nil, idArgs{ID: tc.id + "@example.com"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := resultText(t, res)
+			for _, want := range tc.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("text is missing %q:\n%s", want, body)
+				}
+			}
+			if strings.Contains(body, tc.not) {
+				t.Errorf("text should not contain %q:\n%s", tc.not, body)
+			}
+		})
+	}
+}
+
 // TestTextToolHandlesUTF8 covers N2: w3m 0.5.3 in the shipped
 // slim Debian image has no UTF-8 locale and defaults its output
 // charset to ASCII, replacing every non-ASCII character with "?". The host
@@ -634,7 +698,8 @@ func TestTextToolHandlesUTF8(t *testing.T) {
 // HTML-only message, which then shows headers and a bare content-length, so
 // the reply carries a server note that says where the body is.
 func TestShowAndThreadLeaveOutHTMLByDefault(t *testing.T) {
-	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {htmlOnlyFixture, alternativeFixture, plainBracketsFixture}})
+	upperHTML := strings.NewReplacer("text/html", "TEXT/HTML", "<html1@", "<upper1@").Replace(htmlOnlyFixture)
+	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {htmlOnlyFixture, alternativeFixture, plainBracketsFixture, upperHTML}})
 	s := newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
 	ctx := context.Background()
 
@@ -685,6 +750,12 @@ func TestShowAndThreadLeaveOutHTMLByDefault(t *testing.T) {
 			t.Errorf("%s with html set should return both renditions: %s", name, body)
 		}
 
+		// notmuch leaves HTML out whatever the case of its type, and prints
+		// the type as the sender wrote it.
+		if res = call("upper1@example.com", false); len(res.Content) != 2 {
+			t.Errorf("%s left out a TEXT/HTML body without the note", name)
+		}
+
 		if res = call("plain1@example.com", false); len(res.Content) != 1 {
 			t.Errorf("%s put the note on a message that has no HTML part", name)
 		}
@@ -720,6 +791,11 @@ func TestRenderKeepsCharactersWhole(t *testing.T) {
 	if text, _, next := render("Привет", 0, 1); next != 2 || !strings.Contains(text, "П") {
 		t.Errorf("limit below one character: next=%d text=%q", next, text)
 	}
+	// A boundary further on is no reason to go past the limit, when the bytes
+	// before the cut are not a character.
+	if _, _, next := render(strings.Repeat("\x80", 4097)+"abc", 0, 4096); next != 4096 {
+		t.Errorf("invalid bytes before a boundary: page is %d bytes, want 4096", next)
+	}
 	// Bytes that are not UTF-8 have no boundary to find. The cut must stay
 	// where the limit put it, or a hostile text part would get past the cap.
 	junk := strings.Repeat("\x80", 200000)
@@ -734,7 +810,7 @@ func TestRenderKeepsCharactersWhole(t *testing.T) {
 			}
 			break
 		}
-		if size := next - offset; size > 4096+utf8.UTFMax || size <= 0 {
+		if size := next - offset; size != 4096 {
 			t.Fatalf("page over invalid bytes is %d bytes, want at most the limit", size)
 		}
 		offset = next
@@ -787,7 +863,9 @@ func TestMessageQueryRejectsInjection(t *testing.T) {
 }
 
 func TestTextToolFallsBackWhenW3mUnavailable(t *testing.T) {
-	s := testServer(t)
+	// An HTML-only message, because text runs w3m for nothing else.
+	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {htmlOnlyFixture}})
+	s := newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
 	ctx := context.Background()
 
 	// Create a fake w3m that fails, prepend it to PATH so exec finds it first.
@@ -799,12 +877,12 @@ func TestTextToolFallsBackWhenW3mUnavailable(t *testing.T) {
 	oldPath := os.Getenv("PATH")
 	t.Setenv("PATH", tmpdir+":"+oldPath)
 
-	res, _, err := s.textTool(ctx, nil, idArgs{ID: "a1@example.com"})
+	res, _, err := s.textTool(ctx, nil, idArgs{ID: "html1@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := resultText(t, res)
-	if !strings.Contains(body, "the invoice is attached") {
+	if !strings.Contains(body, "Meeting moved") {
 		t.Errorf("fallback did not return the body: %s", body)
 	}
 	if !strings.HasPrefix(body, untrustedOpen) {
@@ -816,22 +894,26 @@ func TestTextToolFallsBackWhenW3mUnavailable(t *testing.T) {
 // written HTML, and the process environment holds mail account passwords.
 // w3m must not inherit them.
 func TestTextToolGivesW3mAMinimalEnvironment(t *testing.T) {
-	s := testServer(t)
+	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {htmlOnlyFixture}})
+	s := newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
 	t.Setenv("WORK_PASS", "hunter2")
 
 	tmpdir := t.TempDir()
 	fake := tmpdir + "/w3m"
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nenv\n"), 0o755); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho W3MRAN\nenv\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	oldPath := os.Getenv("PATH")
 	t.Setenv("PATH", tmpdir+":"+oldPath)
 
-	res, _, err := s.textTool(context.Background(), nil, idArgs{ID: "a1@example.com"})
+	res, _, err := s.textTool(context.Background(), nil, idArgs{ID: "html1@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := resultText(t, res)
+	if !strings.Contains(body, "W3MRAN") {
+		t.Fatalf("the fake w3m did not run, so this test checks nothing: %s", body)
+	}
 	if strings.Contains(body, "WORK_PASS") {
 		t.Errorf("w3m subprocess inherited an unrelated environment variable: %s", body)
 	}
