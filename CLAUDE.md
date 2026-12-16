@@ -40,9 +40,11 @@ without changing the spec first.
   that opens it. The live test uses more of IMAP, against its own test server
   only, to stage what a user does in webmail.
 - **Every byte of mail text reaching the model passes through `render()`.**
-  `page()` in `mcp.go` is the only place that constructs text content, and
-  `render` neutralises the marker sentinel so mail cannot forge the
-  untrusted-content wrapper. The one deliberate exception is image
+  `page()` in `mcp.go` is the only place that puts mail text into a result,
+  and `render` neutralises the marker sentinel so mail cannot forge the
+  untrusted-content wrapper. The server's own notes (`mirrorNote`,
+  `linkAdvice`, `htmlNote`) are content items of their own outside the
+  wrapper, so they never quote mail. The one deliberate exception is image
   attachment parts: text cannot mark pixels, so the `attachment` tool
   returns images as typed MCP content whose schema names them
   attacker-authored, capped at 5MB. Textual parts — text/*, JSON, XML,
