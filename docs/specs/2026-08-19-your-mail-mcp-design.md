@@ -339,6 +339,16 @@ link scoped to exactly one part and valid for 15 minutes, which the
 `attachment` tool returns in place of an oversized part. The signing key is
 generated per process; a restart invalidates outstanding links.
 
+A link is only useful to a client that can reach the server's host. A cloud
+client's sandbox goes through a network allowlist, and real use showed what
+happens when the host is missing from it: the download fails with a proxy
+error, and the model then stops asking for attachments in that conversation.
+So every reply that carries a link also carries a short piece of advice: what
+the failure looks like, to open the link in a browser tool or hand it to the
+user, and which host the user can add to the allowlist. The advice is server
+text, so it is a content item of its own in front of the untrusted block,
+like the mirror note, and it quotes nothing from mail.
+
 ## 4. Authentication
 
 Claude's connector documentation makes OAuth 2.0 with Dynamic Client Registration

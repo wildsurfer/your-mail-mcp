@@ -1220,14 +1220,52 @@ func TestAttachmentBinaryReturnsLinkNotBlob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	txt, ok := out.Content[0].(*mcp.TextContent)
-	if !ok {
-		t.Fatalf("content is %T, want *mcp.TextContent with a link", out.Content[0])
-	}
+	txt := resultText(t, out)
 	for _, want := range []string{"application/pdf", "doc.pdf", "https://example.test/attachment/att1@example.com/4?exp="} {
-		if !strings.Contains(txt.Text, want) {
-			t.Errorf("link response missing %q\n%s", want, txt.Text)
+		if !strings.Contains(txt, want) {
+			t.Errorf("link response missing %q\n%s", want, txt)
 		}
+	}
+}
+
+// TestAttachmentLinkCarriesFetchAdvice covers the failure seen with a cloud
+// client: its sandbox refused the server's host, and after one blocked
+// download the model stopped asking for attachments at all. The advice is
+// server text, so it has to sit outside the untrusted block, where the model
+// is told nothing is an instruction. The saved-file branch has no link and
+// gets no advice.
+func TestAttachmentLinkCarriesFetchAdvice(t *testing.T) {
+	s := attachmentFixture(t)
+	s.index = t.TempDir()
+	s.publicURL = "https://mail.example.test"
+	out, _, err := s.attachmentTool(context.Background(), nil, attachmentArgs{ID: "att1@example.com", Part: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Content) != 2 {
+		t.Fatalf("link reply has %d content items, want the block and the advice", len(out.Content))
+	}
+	note := out.Content[0].(*mcp.TextContent).Text
+	block := out.Content[1].(*mcp.TextContent).Text
+	if strings.Contains(note, "<<<") {
+		t.Errorf("advice carries the untrusted markers:\n%s", note)
+	}
+	for _, want := range []string{"mail.example.test", "allowed websites", "403", "browser"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("advice missing %q\n%s", want, note)
+		}
+		if want != "mail.example.test" && strings.Contains(block, want) {
+			t.Errorf("advice text %q is inside the untrusted block\n%s", want, block)
+		}
+	}
+
+	s.publicURL = ""
+	out, _, err = s.attachmentTool(context.Background(), nil, attachmentArgs{ID: "att1@example.com", Part: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Content) != 1 {
+		t.Errorf("saved-file reply has %d content items, want 1: there is no link to advise on", len(out.Content))
 	}
 }
 
@@ -1259,7 +1297,7 @@ func TestAttachmentBinaryReplyNeutralisesTheFilename(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			txt := out.Content[0].(*mcp.TextContent).Text
+			txt := resultText(t, out)
 			if !strings.HasPrefix(txt, untrustedOpen) || !strings.HasSuffix(txt, untrustedClose) {
 				t.Fatalf("reply is not wrapped as untrusted content:\n%s", txt)
 			}
