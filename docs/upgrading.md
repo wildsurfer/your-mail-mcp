@@ -18,8 +18,8 @@ to convert HTML.
 Converted HTML can contain text that a mail program hides from the reader. It
 stays inside the untrusted-content markers, like the rest of the message.
 
-Links in converted HTML are numbered, and their addresses are listed at the
-end of the result. In tables with data, each cell starts with a `|`. Long runs
+Links in converted HTML are numbered, and their addresses are listed after the
+body. In tables with data, each cell starts with a `|`. Long runs
 of spaces are cut.
 
 The headers and the part list have a simpler format. They no longer follow the

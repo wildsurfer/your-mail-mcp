@@ -292,9 +292,7 @@ in HTML bodies, because notmuch indexes them either way.
 `text` returns the headers, the plain bodies with their part numbers, the HTML
 bodies converted through w3m, and then files, invites and a list of the other
 parts. Files come last because a log can fill a whole page. A forwarded message
-starts with its own part number and headers, and counts as a message of its own
-when versions are compared. Where a
-`multipart/alternative` holds the same text as plain text and as HTML, only the
+starts with its own part number and headers. Where a `multipart/alternative` holds the same text as plain text and as HTML, only the
 converted HTML is returned. Of 607 such messages from December 2026, 38 had a
 plain version with less than half the words of the HTML, often one sentence or
 a request to open the message in a browser, and others had wrong amounts or
@@ -304,11 +302,14 @@ and when the HTML has no text or w3m fails. Text here means letters, digits and
 symbols. Addresses do not count, because one tracking link can be longer than a
 whole message, and neither does punctuation. A plain version with style rules
 or tags in it never wins by length: one support desk puts over 2 KB of CSS in
-front of every answer. With no plain version, a w3m failure returns the markup.
+front of every answer. Each `multipart/alternative` picks its own version, so a
+forwarded message has no say in the one around it. The text of the HTML is
+counted before the conversion, without comments, style sheets, scripts and the
+title, so that one w3m run is enough. With no plain version, a w3m failure returns the markup.
 Which parts are versions of each other is read from the MIME structure in
 notmuch's JSON, never from the body text, because a sender can type anything
 there. Links in the converted text are numbered, and their addresses stand in
-one list at the end. w3m drops the text of nested tables after about the
+one list after the last body. w3m drops the text of nested tables after about the
 hundredth, and mail uses tables for layout, so the rows of layout tables become
 blocks and their cells words on one line. A table counts as data when it has no
 other table inside and at least two of its rows have text in two cells or more.

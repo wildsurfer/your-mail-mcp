@@ -19,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -828,11 +827,7 @@ func (s *Server) textTool(ctx context.Context, _ *mcp.CallToolRequest, a idArgs)
 	r := readable{preferHTML: true}
 	r.walk(v, false, false)
 	text, err := htmlToText(ctx, r.html.String())
-	// Plain text with style sheets or tags in it is a broken copy, however long.
-	// ponytail: one decision for the whole message. Decide per alternative if
-	// a forward that mixes good and bad ones shows up in real mail.
-	plain, converted := textLen(r.replaced.String()), textLen(text)
-	if plain > 0 && (err != nil || converted == 0 || plain >= 2*converted && !markup.MatchString(r.replaced.String())) {
+	if err != nil {
 		r = readable{}
 		r.walk(v, false, false)
 		text, _ = htmlToText(ctx, r.html.String())
@@ -851,7 +846,6 @@ type readable struct {
 	text       strings.Builder // headers and plain bodies
 	html       strings.Builder // HTML bodies, for one w3m run: a hostile message can hold thousands
 	rest       strings.Builder // files, invites and other parts, last because a log can fill a page
-	replaced   strings.Builder // plain bodies left out because the HTML says the same
 }
 
 // walk visits show's JSON. noPlain and noHTML are set inside the branches of a
@@ -893,10 +887,15 @@ func (r *readable) walk(v any, noPlain, noHTML bool) {
 			r.walk(parts, noPlain, noHTML)
 			return
 		}
-		useHTML := hasBody(parts, "text/html") && (r.preferHTML || !hasBody(parts, "text/plain"))
+		// Each alternative picks its own version, so that a forwarded message
+		// has no say in the one around it.
+		plain, hasPlain := bodyLen(parts, "text/plain")
+		converted, useHTML := bodyLen(parts, "text/html")
+		useHTML = useHTML && (!hasPlain || r.preferHTML && plain < 2*converted)
 		for _, sub := range parts {
 			// Plain text next to the HTML in one branch is a footer, no copy.
-			r.walk(sub, noPlain || useHTML && !hasBody(sub, "text/html"), noHTML || !useHTML)
+			_, hasHTML := bodyLen(sub, "text/html")
+			r.walk(sub, noPlain || useHTML && !hasHTML, noHTML || !useHTML)
 		}
 		return
 	}
@@ -915,11 +914,10 @@ func (r *readable) walk(v any, noPlain, noHTML bool) {
 	}
 	switch {
 	case kind == "part" && ctype == "text/html":
-		if !noHTML && hasBody(t, ctype) {
-			fmt.Fprintf(&r.html, "<p>Part %v, converted from HTML:</p>\n%s\n", t["id"], content)
+		if _, ok := bodyLen(t, ctype); ok && !noHTML {
+			fmt.Fprintf(&r.html, "<p>Part %v, converted from HTML:</p>\n%s\n", t["id"], dropHidden(content))
 		}
-	case kind == "part" && ctype == "text/plain" && noPlain:
-		r.replaced.WriteString(content)
+	case kind == "part" && label == "text/plain" && noPlain:
 	case content == "" || strings.HasSuffix(ctype, "html"): // also AMP and watch versions
 		fmt.Fprintf(out, "[%s %v: %s]\n\n", kind, t["id"], label)
 	default:
@@ -927,28 +925,43 @@ func (r *readable) walk(v any, noPlain, noHTML bool) {
 	}
 }
 
-// hasBody reports whether v holds a body of the given type with text in it,
-// forwarded messages left out. It keeps the answer in the part, because walk
-// asks again at every level and a hostile message can have hundreds.
-func hasBody(v any, ctype string) bool {
+// bodyLen counts the text in the bodies of the given type in v, and reports
+// whether there is one. Files and forwarded messages are left out. A body that
+// is only a link or a picture has no text, and neither has plain text with
+// style rules or tags in it: that is a broken copy, however long. The answer is
+// kept in the part, because walk asks again at every level and a hostile
+// message can have hundreds.
+func bodyLen(v any, ctype string) (n int, found bool) {
 	switch t := v.(type) {
 	case []any:
-		return slices.ContainsFunc(t, func(sub any) bool { return hasBody(sub, ctype) })
+		for _, sub := range t {
+			m, ok := bodyLen(sub, ctype)
+			n, found = n+m, found || ok
+		}
 	case map[string]any:
 		text, ok := t["content"].(string)
 		if !ok {
-			return hasBody(t["content"], ctype)
+			return bodyLen(t["content"], ctype)
 		}
 		ct, _ := t["content-type"].(string)
-		if !strings.EqualFold(ct, ctype) || attached(t) {
-			return false
+		name, _ := t["filename"].(string)
+		if !strings.EqualFold(ct, ctype) || attached(t) || ctype == "text/plain" && name != "" {
+			return 0, false
 		}
-		if _, ok := t["has text"]; !ok {
-			t["has text"] = strings.ContainsFunc(text, isText)
+		if n, ok = t["text length"].(int); !ok {
+			switch {
+			case !strings.ContainsFunc(text, isText):
+				n = -1
+			case ctype == "text/html":
+				n = textLen(anyTag.ReplaceAllString(imgAlt.ReplaceAllString(dropHidden(text), "$1$2<"), ""))
+			case !strayMarkup.MatchString(text):
+				n = textLen(text)
+			}
+			t["text length"] = n
 		}
-		return t["has text"] == true
+		return max(n, 0), n >= 0
 	}
-	return false
+	return n, found
 }
 
 func attached(part map[string]any) bool {
@@ -956,10 +969,9 @@ func attached(part map[string]any) bool {
 	return strings.EqualFold(disposition, "attachment")
 }
 
-// notText matches addresses, and the lines and link numbers that the
-// conversion adds. An address ends at the first character outside ASCII,
-// because Chinese text can follow it without a space.
-var notText = regexp.MustCompile(`(?m)(?:\w+://|mailto:|tel:)[!-~]+|\[\d+\]|^(?:Part \S+ converted from HTML|References):$`)
+// address matches a link. It ends at the first character outside ASCII, because
+// Chinese text can follow it without a space.
+var address = regexp.MustCompile(`(?:\w+://|mailto:|tel:)[!-~]+`)
 
 // isText reports whether r is a letter, a digit or a symbol such as an emoji.
 // Plain mail draws its lines with punctuation, so that is no text.
@@ -969,7 +981,7 @@ func isText(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.So
 // tracking link can be longer than the text around it.
 func textLen(text string) int {
 	n := 0
-	for _, r := range html.UnescapeString(notText.ReplaceAllString(text, "")) {
+	for _, r := range html.UnescapeString(address.ReplaceAllString(text, "")) {
 		if isText(r) {
 			n++
 		}
@@ -987,9 +999,31 @@ var (
 	blankLines = regexp.MustCompile(`\n{3,}`)
 )
 
-// markup matches the style rules and tags that senders leave in plain text. An
-// address in angle brackets is neither.
-var markup = regexp.MustCompile(`(?i)[^{}\n]*\{[^{}]*:[^{}]*;[^{}]*\}|</?(?:a|b|br|div|font|i|img|p|span|strong|style|su[bp]|table|t[dhr]|u)(?:\s[^>]*)?/?>`)
+// strayMarkup matches the style rules and tags that senders leave in plain
+// text. An address in angle brackets is neither.
+var strayMarkup = regexp.MustCompile(`(?i)[^{}\n]*\{[^{}]*:[^{}]*;[^{}]*\}|[.#][\w-]+\s*\{\s*[a-z-]+\s*:[^{}]*\}|` +
+	`</?(?:a|b|body|br|center|div|font|h[1-6r]|html|i|img|li|[ou]l|p|span|strong|style|su[bp]|table|tbody|t[dhr]|u)(?:\s[^>]*)?/?>`)
+
+var (
+	// hidden matches what no mail program shows, up to the end of the part when
+	// it is left open.
+	hidden = regexp.MustCompile(`(?is)<!--(?:-?>|.*?(?:--!?>|$))|<style[\s>].*?(?:</style\s*>|$)|<script[\s>].*?(?:</script\s*>|$)|<title[\s>].*?(?:</title\s*>|$)`)
+	closed = regexp.MustCompile(`(?i)(?:--!?>|</(?:style|script|title)\s*>)$`)
+	opener = regexp.MustCompile(`(?i)<!--|<(?:style|script|title)\b[^>]*>?`)
+	imgAlt = regexp.MustCompile(`(?i)<img\b[^>]*?\salt\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+)
+
+// dropHidden removes what no mail program shows. Of a block that is left open
+// only the opening goes, because real mail has those in front of its text, and
+// w3m would drop everything after it, the next parts too.
+func dropHidden(markup string) string {
+	return hidden.ReplaceAllStringFunc(markup, func(block string) string {
+		if closed.MatchString(block) {
+			return ""
+		}
+		return opener.ReplaceAllString(block, "")
+	})
+}
 
 // tagEnd is the rest of a tag. An attribute may have a > in its quotes.
 const tagEnd = `\b(?:[^>"']|"[^"<]*"|'[^'<]*')*>`
@@ -998,7 +1032,7 @@ var (
 	tableTag = regexp.MustCompile(`(?i)<(/?)table` + tagEnd)
 	rowTag   = regexp.MustCompile(`(?i)<(/?)tr` + tagEnd)
 	cellTag  = regexp.MustCompile(`(?i)</?t[dh]` + tagEnd)
-	blockTag = regexp.MustCompile(`(?i)</?(?:p|div|br|hr|center|h[1-6]|ul|ol|li)` + tagEnd)
+	blockTag = regexp.MustCompile(`(?i)</?(?:p|div|br|center|h[1-6]|ul|ol|li)` + tagEnd)
 	cellSpan = regexp.MustCompile(`(?i)\b(?:col|row)span\s*=\s*["']?\d+["']?`)
 	anyTag   = regexp.MustCompile(`<[^>]*>`)
 	hrTag    = regexp.MustCompile(`(?i)<hr` + tagEnd)

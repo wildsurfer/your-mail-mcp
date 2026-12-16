@@ -49,8 +49,8 @@ const plainBracketsFixture = "From: Alice Example <alice@example.com>\r\n" +
 	"AT&T and R&D\r\n"
 
 // alternativeFixture is a multipart/alternative message with distinct
-// plain and HTML renditions, covering N6: text must return PLAINVERSION
-// once, not PLAINVERSION followed by the w3m rendering of HTMLVERSION.
+// plain and HTML renditions, covering N6: text must return HTMLVERSION once,
+// without PLAINVERSION.
 const alternativeFixture = "From: alice@example.com\r\n" +
 	"To: me@work\r\n" +
 	"Subject: alt\r\n" +
@@ -694,6 +694,38 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 		// Addresses in angle brackets are text.
 		{"address-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("<a@example.com> <https://example.com/b> ", 5)+"\r\n", htmlPart),
 			[]string{"<a@example.com> <https://example.com/b>"}, "HTMLBODY"},
+		// A rule without a semicolon, and the tags of headings and lists.
+		{"short-css-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat(".box{color:red}\r\nPLAINBODY\r\n", 20), htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"list-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("<li>PLAINBODY</li>", 20)+"\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"heading-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n<h1>"+strings.Repeat("PLAINBODY ", 20)+"</h1>\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"link-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nhttps://example.com/verify\r\n", "Content-Type: text/html\r\n\r\n<img src='a.png'>\r\n"),
+			[]string{"https://example.com/verify"}, "converted"},
+		{"blank-plain-picture", multi("alternative", "Content-Type: text/plain\r\n\r\n \r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/sale'><img src='a.png'></a>\r\n"),
+			[]string{"[1] https://example.com/sale"}, "text/plain"},
+		// Nobody sees the title, a style sheet, a script or a comment.
+		{"hidden-html", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\n482913\r\n", "Content-Type: text/html\r\n\r\n<title>Your code for today</title><style>.a{color:red}</style><script>var a = 12345</script><img src='a.png'><!-- a long comment -->\r\n"), htmlPart),
+			[]string{"482913", "HTMLBODY"}, "Part 4"},
+		// Left open, or no style sheet at all, they must not hide the text after
+		// them or the next part. Real mail has all of these.
+		{"open-comment", multi("mixed", "Content-Type: text/html\r\n\r\n<p>FIRST</p><!--> shown <style=\"a:b;\"> styled <style>.a{}</style><!-- open <p>after</p>\r\n", htmlPart),
+			[]string{"FIRST", "shown", "styled", "after", "HTMLBODY"}, "<p>"},
+		{"open-style", multi("mixed", "Content-Type: text/html\r\n\r\n<style>.a{color:red}</style><style type='a'> <p>after</p>\r\n", htmlPart),
+			[]string{"after", "HTMLBODY"}, "color"},
+		// w3m shows the description of a picture, so it counts as text.
+		{"described-picture", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/html\r\n\r\n<img src='a.png' alt='Sale starts today' width=1>\r\n"),
+			[]string{"Sale starts today"}, "PLAINBODY"},
+		// A file next to the plain version is in no other version, and its
+		// length does not count.
+		{"file-in-plain", multi("alternative", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/plain; name=a.log\r\nContent-Disposition: inline; filename=a.log\r\n\r\n"+strings.Repeat("logline ", 50)+"\r\n"), htmlPart),
+			[]string{"HTMLBODY", "a.log, text/plain]\nlogline"}, "PLAINBODY"},
+		// Each message picks its own version.
+		{"forwarded-versions", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", htmlPart),
+			"Content-Type: message/rfc822\r\n\r\nSubject: one\r\n"+strings.ReplaceAll(multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\n<p>PLAINBODY preview</p>\r\n"), "Balternative", "Bone"),
+			"Content-Type: message/rfc822\r\n\r\nSubject: two\r\n"+strings.ReplaceAll(multi("alternative", "Content-Type: text/plain\r\n\r\ntotal 500\r\n", "Content-Type: text/html\r\n\r\n<img src='a.png'>\r\n"), "Balternative", "Btwo")),
+			[]string{"HTMLBODY", "whole article", "total 500"}, "PLAINBODY"},
 		{"blank-html", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/html\r\n\r\n&nbsp;\r\n"),
 			[]string{"PLAINBODY"}, "converted"},
 		{"empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\n482913\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
