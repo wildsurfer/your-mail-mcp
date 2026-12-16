@@ -658,9 +658,22 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 		// Some newsletters put only a preview into the HTML.
 		{"longer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", htmlPart),
 			[]string{"whole article whole article"}, "HTMLBODY"},
+		// The HTML wins when both say the same.
+		{"same", multi("alternative", "Content-Type: text/plain\r\n\r\nHTMLBODY with a few more words\r\n\r\n", htmlPart),
+			[]string{"converted"}, "text/plain"},
 		// Plain text that is long only because of filler is not longer.
 		{"filler-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY"+strings.Repeat(" &zwnj;&nbsp;&#847;", 100)+"\r\n", htmlPart),
 			[]string{"HTMLBODY"}, "PLAINBODY"},
+		// Style sheets or tags mean a broken copy, even when its text is longer.
+		{"css-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+".box {\r\n  color: red;\r\n}\r\n"+strings.Repeat("PLAINBODY\r\n", 20), htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"tags-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n<SPAN class='x'>"+strings.Repeat("PLAINBODY ", 20)+"</SPAN>\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"tags-plain-empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\n<b>ok</b>\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
+			[]string{"<b>ok</b>"}, "converted"},
+		// Addresses in angle brackets are text.
+		{"address-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("<a@example.com> <https://example.com/b> ", 5)+"\r\n", htmlPart),
+			[]string{"<a@example.com> <https://example.com/b>"}, "HTMLBODY"},
 		{"blank-html", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/html\r\n\r\n&nbsp;\r\n"),
 			[]string{"PLAINBODY"}, "converted"},
 		{"empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\nok\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
@@ -698,12 +711,6 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 	}
 }
 
-// TestTextToolHandlesUTF8 covers N2: w3m 0.5.3 in the shipped
-// slim Debian image has no UTF-8 locale and defaults its output
-// charset to ASCII, replacing every non-ASCII character with "?". The host
-// w3m (0.5.6) defaults to UTF-8 already, so this passes here either way;
-// see the report for the container reproduction that actually exercises the
-// -I/-O UTF-8 flags this test cannot distinguish on its own.
 func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 	if _, err := exec.LookPath("w3m"); err != nil {
 		t.Skip("w3m not on PATH")
@@ -765,6 +772,12 @@ func TestHTMLToTextKeepsTextInManyTables(t *testing.T) {
 	}
 }
 
+// TestTextToolHandlesUTF8 covers N2: w3m 0.5.3 in the shipped
+// slim Debian image has no UTF-8 locale and defaults its output
+// charset to ASCII, replacing every non-ASCII character with "?". The host
+// w3m (0.5.6) defaults to UTF-8 already, so this passes here either way;
+// see the report for the container reproduction that actually exercises the
+// -I/-O UTF-8 flags this test cannot distinguish on its own.
 func TestTextToolHandlesUTF8(t *testing.T) {
 	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {cyrillicFixture}})
 	s := newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)

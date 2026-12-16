@@ -9,7 +9,7 @@ on its output.
 When a message has both an HTML and a plain version, `text` returns the HTML
 converted to text. Before, it returned the plain version, which in some mail is
 only a stub or has errors in it. The plain version still comes back when it is
-longer. `show` returns it in every case.
+longer and has no style sheets or tags in it. `show` returns it in every case.
 
 Links in converted HTML are numbered, and their addresses are listed at the
 end of the result. Long runs of spaces are cut.
