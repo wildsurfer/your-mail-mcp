@@ -300,8 +300,10 @@ func TestLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if note, ok := res.Content[0].(*mcp.TextContent); !ok || len(res.Content) != 2 || note.Text != htmlNote {
-		t.Errorf("show left out an HTML body without the note: %d content items", len(res.Content))
+	if len(res.Content) != 2 {
+		t.Errorf("show left out an HTML body: want the note and the message, got %d content items", len(res.Content))
+	} else if note, ok := res.Content[0].(*mcp.TextContent); !ok || note.Text != htmlNote {
+		t.Errorf("show left out an HTML body without the note: %v", res.Content[0])
 	}
 
 	out := call("folders", nil)

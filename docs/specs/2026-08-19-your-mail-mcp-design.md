@@ -286,15 +286,17 @@ message that also has a plain part usually carries the same text there, and
 HTML body shows its headers and its parts with no body text. So a reply
 that left an HTML body out starts with a server note, outside the untrusted
 block: where a message shows no body text, or only part of it, call `text`
-for it, or set `html`. `search` still matches words in HTML bodies, because
-notmuch indexes them either way.
+for it, and if that returns no more, set `html`. `search` still matches words
+in HTML bodies, because notmuch indexes them either way.
 
-`text` returns notmuch's text rendering, which has no HTML, and after it the
-HTML bodies converted through w3m. An HTML part is left out only when it is an
-attachment, or when its `multipart/alternative` also has a plain part that is
-not blank. The decision reads the MIME structure from notmuch's JSON, never
-the body text, because a sender can type anything there. When w3m fails,
-`text` returns the markup.
+`text` returns notmuch's text rendering without the `text/html` parts, and
+after it the HTML bodies converted through w3m, each under its part number. An
+HTML part is left out only when it is an attachment, or when its
+`multipart/alternative` also has a plain part that is not blank. That plain
+part can be a stub that asks to open the message in a browser; the tool
+description sends the client to `show` with `html` then. The decision reads
+the MIME structure from notmuch's JSON, never the body text, because a sender
+can type anything there. When w3m fails, `text` returns the markup.
 
 Four rules apply to all of them, each implemented in exactly one place so no
 individual tool can forget it:

@@ -636,6 +636,12 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 			[]string{"HTMLBODY", "attached"}, "<p>"},
 		{"blank-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n \r\n", htmlPart),
 			[]string{"HTMLBODY"}, "<p>"},
+		{"invisible-plain", multi("alternative", "Content-Type: text/plain; charset=utf-8\r\n\r\n\u200b\u00a0\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "<p>"},
+		// Each body is named by the part it came from. The rule w3m draws for
+		// <hr> is as wide as -cols, about 6 KB, so it is no separator.
+		{"two-html", multi("mixed", htmlPart, strings.Replace(htmlPart, "HTMLBODY", "OTHERBODY", 1)),
+			[]string{"Part 2:\n\nHTMLBODY", "Part 3:\n\nOTHERBODY"}, "\u2501"},
 		{"typed-header", "Content-Type: text/html\r\n\r\n<p>HTMLBODY</p><pre>\r\nContent-type: text/plain\r\n</pre>\r\n",
 			[]string{"HTMLBODY"}, "<p>"},
 		{"upper-html", "Content-Type: TEXT/HTML\r\n\r\n" + html,
