@@ -11,8 +11,9 @@ against real tools is in `docs/reviews/`.
 
 ## Status
 
-v1 is implemented: eleven read tools, multi-account sync, SPECIAL-USE junk
-discovery, OAuth with dynamic client registration, and a container image.
+v1 is implemented: eleven tools (ten read the index, `refresh` runs a sync
+pass), multi-account sync, SPECIAL-USE junk discovery, OAuth with dynamic
+client registration, and a container image.
 
 Running against one real iCloud account and two real Gmail accounts. That is
 one operator's mailbox, so see "Before trusting it" below for what is still
@@ -103,6 +104,10 @@ without changing the spec first.
   library, no mocking library.
 - `go vet ./...`, `go build ./...`, `go test ./...` and `go test -race ./...` all
   clean before a commit.
+- One test: `go test -run 'TestName$' .` — everything is `package main` in the
+  repository root. Tests that need a real index skip when `notmuch` is not on
+  `PATH`, so a green run without notmuch has skipped them. Check with
+  `go test -v ./... | grep SKIP`.
 - `go test -tags live -run TestLive -timeout 15m` runs the full stack — the
   shipped container against a real IMAP server, every tool through the real
   OAuth flow. It needs Docker, isolates itself under the compose project

@@ -299,8 +299,8 @@ Eleven tools, all read-only:
 | `ids` | Return the message ids matching a query. |
 | `files` | Return the maildir file paths matching a query. |
 | `count` | Count the messages matching a query. |
-| `show` | Show one message: headers and decoded body, as JSON. |
-| `thread` | Show the whole thread containing a message. Excludes junk/trash replies by default; set `include_excluded` to include them. |
+| `show` | Show one message as JSON: headers, the plain-text body and the list of parts. An HTML body is left out unless `html` is set. |
+| `thread` | Show the whole thread containing a message. Excludes junk/trash replies by default; set `include_excluded` to include them. HTML bodies are left out unless `html` is set. |
 | `text` | Return the plain-text body of one message, converting HTML. |
 | `folders` | List accounts, their folders, index tags, and each account's last sync and last error. |
 | `refresh` | Sync every folder of one account or all accounts now, then reindex. Waits up to 20 seconds; if the pass is still running it says so. |
