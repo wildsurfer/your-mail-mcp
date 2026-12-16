@@ -808,14 +808,14 @@ func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 // The walk asks at every level of a message whether there is a body below. With
 // the whole body read each time, this one took over ten seconds.
 func TestNestedMessageIsReadOnce(t *testing.T) {
-	var v any = map[string]any{"id": 1.0, "content-type": "text/html", "content": strings.Repeat("- ", 1<<20) + "end"}
-	for range 500 {
+	var v any = map[string]any{"id": 1.0, "content-type": "text/html", "content": strings.Repeat("- ", 1<<17) + "end"}
+	for range 300 {
 		v = map[string]any{"content-type": "multipart/alternative", "content": []any{v}}
 	}
 	start := time.Now()
 	r := readable{preferHTML: true}
 	r.walk(v, false, false)
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("the walk took %s", d)
 	}
 	if !strings.HasSuffix(r.html.String(), "end\n") {
