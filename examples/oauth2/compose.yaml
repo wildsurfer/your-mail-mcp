@@ -1,6 +1,6 @@
 # One your-mail-mcp instance for an account that only accepts XOAUTH2, built
-# from the Dockerfile here: the published image plus python3 for the token
-# helper. See README.md here.
+# from the Dockerfile here: the published image plus the SASL XOAUTH2 plugin
+# and python3 for the token helper. See README.md here.
 services:
   your-mail-mcp:
     build: .

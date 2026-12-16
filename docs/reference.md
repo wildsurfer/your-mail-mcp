@@ -118,10 +118,13 @@ through this server yet.
   off): IMAP takes only an OAuth2 access token, which expires after about
   an hour, so a static `password` cannot work. Give the account a
   `pass_cmd` that prints a fresh token on every connection and set
-  `"auth_mechs": ["XOAUTH2"]`. The image carries the Cyrus SASL XOAUTH2
-  plugin but no token helper; [examples/oauth2](../examples/oauth2/README.md)
-  derives an image with python3 for mutt's `mutt_oauth2.py` and is a
-  complete compose project for one such account. Set `exclude_folders`
+  `"auth_mechs": ["XOAUTH2"]`. The published image has neither the Cyrus SASL
+  XOAUTH2 plugin nor a token helper;
+  [examples/oauth2](../examples/oauth2/README.md) derives an image with the
+  plugin and with python3 for mutt's `mutt_oauth2.py`, and is a complete
+  compose project for one such account. A password account in that derived
+  image needs `"auth_mechs": ["LOGIN"]`, because mbsync otherwise picks
+  XOAUTH2 for any server that offers it. Set `exclude_folders`
   explicitly: SPECIAL-USE discovery logs in with a plain `LOGIN`, which
   such an account refuses, and a configured list skips the discovery.
 - **Dovecot** servers (many self-hosted and smaller providers) commonly

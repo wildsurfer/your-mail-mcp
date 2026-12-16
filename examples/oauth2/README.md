@@ -7,16 +7,16 @@ directory is a compose project for one such account. mbsync gets the token
 through `pass_cmd` from mutt's `mutt_oauth2.py`, which refreshes it on every
 connection and writes the new token back to disk.
 
-The server never speaks the provider's OAuth2 itself. The published image
-carries the Cyrus SASL XOAUTH2 plugin; the `Dockerfile` here adds python3
-for the helper. The helper is GPL-licensed and not part of this repository,
+The server never speaks the provider's OAuth2 itself. The `Dockerfile` here
+adds the Cyrus SASL XOAUTH2 plugin and python3 for the helper to the
+published image. The helper is GPL-licensed and not part of this repository,
 so you download it yourself.
 
 ## Files
 
 | File | Commit? | Purpose |
 |---|---|---|
-| `Dockerfile` | yes | The published image plus python3. |
+| `Dockerfile` | yes | The published image plus the XOAUTH2 plugin and python3. |
 | `compose.yaml` | yes | The service, with `./oauth` mounted writable. |
 | `accounts.example.json` | yes | Template. Copy to `accounts.json`. |
 | `.env.example` | yes | Template. Copy to `.env`. |
@@ -93,6 +93,11 @@ prints a current access token, refreshing it when needed. That is what
   English mailbox has `Junk Email` and `Deleted Items`, a German one
   `Junk-E-Mail` and `Gelöschte Elemente`. The `folders` tool shows the real
   ones after the first sync.
+
+To add a password account to the same file, give it
+`"auth_mechs": ["LOGIN"]`. With the XOAUTH2 plugin installed, mbsync
+otherwise picks XOAUTH2 for every server that offers it, such as Gmail and
+iCloud, sends the password as a token, and the login fails.
 
 ## Run
 
