@@ -908,7 +908,7 @@ func (r *readable) walk(v any, noPlain, noHTML bool) {
 		if !noHTML && hasBody(t, ctype) {
 			fmt.Fprintf(&r.html, "<p>Part %v, converted from HTML:</p>\n%s\n", t["id"], content)
 		}
-	case kind == "part" && ctype == "text/x-amp-html" && (noPlain || noHTML):
+	case kind == "part" && ctype == "text/x-amp-html":
 	case kind == "part" && ctype == "text/plain" && noPlain:
 		r.replaced.WriteString(content)
 	case content == "" || ctype == "text/html":
@@ -918,8 +918,7 @@ func (r *readable) walk(v any, noPlain, noHTML bool) {
 	}
 }
 
-// hasBody reports whether v holds a body of the given type with something
-// visible in it.
+// hasBody reports whether v holds a body of the given type with text in it.
 func hasBody(v any, ctype string) bool {
 	switch t := v.(type) {
 	case []any:
@@ -930,7 +929,7 @@ func hasBody(v any, ctype string) bool {
 			return hasBody(t["body"], ctype) || hasBody(t["content"], ctype)
 		}
 		ct, _ := t["content-type"].(string)
-		return strings.EqualFold(ct, ctype) && !attached(t) && strings.ContainsFunc(text, visible)
+		return strings.EqualFold(ct, ctype) && !attached(t) && textLen(text) > 0
 	}
 	return false
 }
@@ -938,12 +937,6 @@ func hasBody(v any, ctype string) bool {
 func attached(part map[string]any) bool {
 	disposition, _ := part["content-disposition"].(string)
 	return strings.EqualFold(disposition, "attachment")
-}
-
-// visible reports whether a reader would see r. Zero-width characters are not
-// spaces to strings.TrimSpace, and some senders fill a plain part with them.
-func visible(r rune) bool {
-	return unicode.IsGraphic(r) && !unicode.IsSpace(r)
 }
 
 // notText matches addresses, and the lines and link numbers that the
@@ -986,7 +979,7 @@ var (
 	rowTag   = regexp.MustCompile(`(?i)<(/?)tr` + tagEnd)
 	cellTag  = regexp.MustCompile(`(?i)</?t[dh]` + tagEnd)
 	blockTag = regexp.MustCompile(`(?i)</?(?:p|div|br|hr|center|h[1-6]|ul|ol|li)` + tagEnd)
-	cellSpan = regexp.MustCompile(`(?i)\b(?:col|row)span\s*=\s*["']?\d+`)
+	cellSpan = regexp.MustCompile(`(?i)\b(?:col|row)span\s*=\s*["']?\d+["']?`)
 	blank    = regexp.MustCompile(`<[^>]*>|&nbsp;|[\s\p{Zs}]`)
 )
 
@@ -1014,7 +1007,7 @@ func flattenTables(markup string) string {
 			if tag[1] == '/' {
 				return "</td>"
 			}
-			return "<td " + strings.Join(cellSpan.FindAllString(strings.NewReplacer(`"`, "", "'", "").Replace(tag), -1), " ") + ">| "
+			return "<td " + strings.Join(cellSpan.FindAllString(tag, -1), " ") + ">| "
 		}))
 		done = end
 	}
@@ -1036,13 +1029,6 @@ func hasColumns(table string) bool {
 		}
 	}
 	return rows > 1
-}
-
-func trimPadding(text string) string {
-	text = lineTail.ReplaceAllString(text, "\n")
-	text = padding.ReplaceAllString(text, "  ")
-	text = ruler.ReplaceAllString(text, "\u2501\u2501\u2501")
-	return blankLines.ReplaceAllString(text, "\n\n")
 }
 
 // htmlToText converts HTML through w3m, with the links numbered and their
@@ -1071,7 +1057,10 @@ func htmlToText(ctx context.Context, markup string) (string, error) {
 	if err != nil {
 		return markup, err
 	}
-	return trimPadding(string(out)), nil
+	text := lineTail.ReplaceAllString(string(out), "\n")
+	text = padding.ReplaceAllString(text, "  ")
+	text = ruler.ReplaceAllString(text, "\u2501\u2501\u2501")
+	return blankLines.ReplaceAllString(text, "\n\n"), nil
 }
 
 // listFolders walks the maildir and returns, per account, the folder names in

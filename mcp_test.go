@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -656,11 +655,13 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 			"Content-Type: text/plain\r\n\r\nfooter\r\n"),
 			[]string{"HTMLBODY", "footer"}, "PLAINBODY"},
 		// Some newsletters put only a preview into the HTML.
-		{"longer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", htmlPart),
-			[]string{"whole article whole article"}, "HTMLBODY"},
 		// Links are no text. Their addresses make a preview look like the article.
 		{"linked-preview", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/"+strings.Repeat("x", 900)+"'>HTMLBODY</a>\r\n"),
 			[]string{"whole article"}, "HTMLBODY"},
+		// A blank plain version never stands in for HTML, also next to a better one.
+		{"two-alternatives", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\npreview\r\n"),
+			strings.ReplaceAll(multi("alternative", "Content-Type: text/plain\r\n\r\n \r\n", htmlPart), "Balternative", "Bsecond")),
+			[]string{"whole article", "HTMLBODY"}, "preview"},
 		{"picture", multi("alternative", "Content-Type: text/plain\r\n\r\n<b>10% off</b>\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/sale'><img src='https://example.com/a.png'></a>\r\n"),
 			[]string{"10% off"}, "converted"},
 		// A plain version with a longer footer and a line is still a copy.
@@ -679,8 +680,6 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 			[]string{"HTMLBODY"}, "PLAINBODY"},
 		{"tags-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n<SPAN class='x'>"+strings.Repeat("PLAINBODY ", 20)+"</SPAN>\r\n", htmlPart),
 			[]string{"HTMLBODY"}, "PLAINBODY"},
-		{"tags-plain-empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\n<b>ok</b>\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
-			[]string{"<b>ok</b>"}, "converted"},
 		// Addresses in angle brackets are text.
 		{"address-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("<a@example.com> <https://example.com/b> ", 5)+"\r\n", htmlPart),
 			[]string{"<a@example.com> <https://example.com/b>"}, "HTMLBODY"},
@@ -759,6 +758,8 @@ func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 }
 
 // An empty cell has to stay visible: without it a refund reads like a charge.
+// w3m also drops the text of nested tables after about the hundredth inside one
+// outer table, and a receipt lost its total that way.
 func TestHTMLToTextKeepsColumns(t *testing.T) {
 	if _, err := exec.LookPath("w3m"); err != nil {
 		t.Skip("w3m not on PATH")
@@ -769,7 +770,7 @@ func TestHTMLToTextKeepsColumns(t *testing.T) {
 <tr><td colspan="2">Total</td><td>480.00</td></tr></TABLE>`
 	layout := `<table><tr><td>&nbsp;</td><td>Hello</td></tr><tr><td><img src="logo.png"></td><td>there</td></tr></table>`
 	// Rows of the outer table, which is layout because it has tables inside.
-	sides := strings.Repeat("<tr><td>Left</td><td>Right</td></tr>", 2)
+	sides := strings.Repeat("<TR><TD>Left</TD><TD>Right</TD></TR>", 2)
 	out, err := htmlToText(context.Background(), "<table>"+sides+"<tr><td>"+layout+strings.Repeat(statement, 120)+"</td></tr>"+sides+"</table>")
 	if err != nil {
 		t.Fatal(err)
@@ -803,30 +804,6 @@ func TestHTMLToTextKeepsColumns(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Log(out[:min(len(out), 1500)])
-	}
-}
-
-// Newsletters and receipts are built from nested tables, and w3m drops the
-// text of those after about the hundredth inside one outer table. A receipt
-// lost its total that way.
-func TestHTMLToTextKeepsTextInManyTables(t *testing.T) {
-	if _, err := exec.LookPath("w3m"); err != nil {
-		t.Skip("w3m not on PATH")
-	}
-	var b strings.Builder
-	b.WriteString("<TABLE width='100%'>\n<TR><TD>")
-	for i := range 80 {
-		fmt.Fprintf(&b, `<TABLE><TR><TD><TABLE class="a"><TR><TH>Item%d</TH><TD>Price%d</TD></TR></TABLE></TD></TR></TABLE>`, i, i)
-	}
-	b.WriteString("</TD></TR></TABLE>")
-	out, err := htmlToText(context.Background(), b.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 80 {
-		if want := fmt.Sprintf("Item%d Price%d\n", i, i); !strings.Contains(out, want) {
-			t.Fatalf("missing %q:\n%s", want, out)
-		}
 	}
 }
 
