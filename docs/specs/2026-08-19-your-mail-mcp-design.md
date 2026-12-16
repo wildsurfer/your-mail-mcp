@@ -291,21 +291,22 @@ in HTML bodies, because notmuch indexes them either way.
 
 `text` returns the headers, the text parts with their part numbers, a list of
 the other parts, and after that the HTML bodies converted through w3m. Where a
-`multipart/alternative` holds the same text as plain text and as HTML, only
-the converted HTML is returned. Of 607 such messages from December 2026, 38
-had a plain version with less than half the words of the HTML, often one
-sentence or a request to open the message in a browser, and others had wrong
-amounts or style sheets in it. The plain version is returned instead when it
-is longer in bytes than the converted text with its links, because some
-newsletters put only a preview into the HTML, and when w3m fails. Entities are
-decoded and filler is cut before the comparison. With no plain version, a w3m
-failure returns the markup. Which parts are versions of each other is read
-from the MIME structure in notmuch's JSON, never from the body text, because a
-sender can type anything there. Links in
-the converted text are numbered, and their addresses stand in one list at the
-end. The padding w3m adds is cut: spaces at the end of a line, runs of spaces
-or rules longer than 64, and repeated blank lines. Shorter runs stay, because they show the
-levels of a quoted reply.
+`multipart/alternative` holds the same text as plain text and as HTML, only the
+converted HTML is returned. Of 607 such messages from December 2026, 38 had a
+plain version with less than half the words of the HTML, often one sentence or
+a request to open the message in a browser, and others had wrong amounts or
+style sheets in it. The plain version is returned instead when it is longer in
+bytes than the converted text with its links, because some newsletters put only
+a preview into the HTML, and when w3m fails. Entities are decoded and filler is
+cut before the comparison. With no plain version, a w3m failure returns the
+markup. Which parts are versions of each other is read from the MIME structure
+in notmuch's JSON, never from the body text, because a sender can type anything
+there. Links in the converted text are numbered, and their addresses stand in
+one list at the end. Table tags are replaced before the conversion, rows by
+blocks and cells by spaces: w3m drops the text of nested tables after about the
+hundredth, and mail uses tables for layout. The padding w3m adds is cut: spaces
+at the end of a line, runs of spaces or rules longer than 64, and repeated
+blank lines. Shorter runs stay, because they show the levels of a quoted reply.
 
 Four rules apply to all of them, each implemented in exactly one place so no
 individual tool can forget it:

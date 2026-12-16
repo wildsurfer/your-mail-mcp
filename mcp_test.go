@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -716,7 +717,7 @@ func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{"[1]booking form", "[1] https://example.com/book?id=1", "Preheader  end", "Centred  Right"} {
+	for _, want := range []string{"[1]booking form", "[1] https://example.com/book?id=1", "Preheader  end", "Centred Right"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}
@@ -737,6 +738,30 @@ func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
 			t.Fatalf("%s is not indented deeper than the level before it:\n%s", level, out)
 		}
 		last = len(m[1])
+	}
+}
+
+// Newsletters and receipts are built from nested tables, and w3m drops the
+// text of those after about the hundredth inside one outer table. A receipt
+// lost its total that way.
+func TestHTMLToTextKeepsTextInManyTables(t *testing.T) {
+	if _, err := exec.LookPath("w3m"); err != nil {
+		t.Skip("w3m not on PATH")
+	}
+	var b strings.Builder
+	b.WriteString("<TABLE width='100%'>\n<tbody><tr><td>")
+	for i := range 80 {
+		fmt.Fprintf(&b, `<TABLE><TR><TD><table class="a"><tr><th>Item%d</th><td>Price%d</td></tr></table></TD></TR></TABLE>`, i, i)
+	}
+	b.WriteString("</td></tr></tbody></TABLE>")
+	out, err := htmlToText(context.Background(), b.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 80 {
+		if want := fmt.Sprintf("Item%d Price%d\n", i, i); !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
 	}
 }
 

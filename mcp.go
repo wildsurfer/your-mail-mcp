@@ -948,8 +948,8 @@ func visible(r rune) bool {
 	return unicode.IsGraphic(r) && !unicode.IsSpace(r)
 }
 
-// w3m centres text and lays out tables in a page 2000 columns wide, so most of
-// its output can be spaces. Runs up to 64 stay, because indentation is what
+// w3m centres text in a page 2000 columns wide, so most of its output can be
+// spaces. Runs up to 64 stay, because indentation is what
 // shows the levels of a quoted reply. \p{Cf} and U+034F are the invisible
 // characters that newsletters use as filler.
 var (
@@ -957,6 +957,13 @@ var (
 	padding    = regexp.MustCompile(`[\p{Zs}\p{Cf}\x{34F}]{65,}`)
 	ruler      = regexp.MustCompile(`[\x{2500}\x{2501}]{65,}`) // an <hr> is as wide as the page
 	blankLines = regexp.MustCompile(`\n{3,}`)
+)
+
+// Mail uses tables for layout, and w3m drops the text of nested ones after
+// about the hundredth. So rows become blocks, and cells words on one line.
+var (
+	rowTag  = regexp.MustCompile(`(?i)<(/?)(?:table|tr)\b[^>]*>`)
+	cellTag = regexp.MustCompile(`(?i)</?t[dh]\b[^>]*>`)
 )
 
 func trimPadding(text string) string {
@@ -973,6 +980,7 @@ func htmlToText(ctx context.Context, markup string) (string, error) {
 	if markup == "" {
 		return "", nil
 	}
+	flat := cellTag.ReplaceAllString(rowTag.ReplaceAllString(markup, "<${1}div>"), " ")
 	// -cols: w3m's default dump width is a terminal-sized ~80 columns, which
 	// hard-wraps ordinary prose mid-sentence for a reader that has no
 	// terminal. 2000 is comfortably below the width where very large values
@@ -985,7 +993,7 @@ func htmlToText(ctx context.Context, markup string) (string, error) {
 	// pinned here rather than left to locale detection.
 	cmd := exec.CommandContext(ctx, "w3m", "-dump", "-cols", "2000", "-I", "UTF-8", "-O", "UTF-8", "-o", "display_link_number=1", "-T", "text/html")
 	cmd.Env = []string{} // w3m is a pure filter here; it needs nothing from the process environment
-	cmd.Stdin = strings.NewReader(markup)
+	cmd.Stdin = strings.NewReader(flat)
 	out, err := cmd.Output()
 	if err != nil {
 		return markup, err
