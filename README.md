@@ -324,6 +324,16 @@ HTTP listener, an oversized binary is saved under `/index/attachments/` and
 the tool returns the path to `docker cp`. That directory is capped at 1GB;
 the oldest files go first.
 
+A client that runs its commands in a cloud sandbox reaches the network through
+an allowlist. When the host of `PUBLIC_URL` is missing from that list, the
+download fails with a proxy error such as `CONNECT tunnel failed, response
+403`. The tool says this next to every link and tells the model to open the
+link in a browser tool or to hand it to you. To let the sandbox download the
+file itself, add the host to the sites its sandbox may reach. In claude.ai
+this is Settings > Capabilities > Allowed websites, where "Add a website"
+takes the host. On Team and Enterprise plans an owner manages the list in the
+organization settings.
+
 ## Why not one of the others
 
 There are around forty email MCP servers on GitHub. Nearly all of them talk
