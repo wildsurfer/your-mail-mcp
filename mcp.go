@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -49,10 +51,39 @@ func render(s string, offset, limit int) (text string, truncated bool, next int)
 		return untrustedOpen + untrustedClose, false, 0
 	}
 	end := offset + limit
+	if end < len(s) {
+		end = runeCut(s, offset, end)
+	}
 	if end >= len(s) {
 		return untrustedOpen + neutralize(s[offset:]) + untrustedClose, false, 0
 	}
 	return untrustedOpen + neutralize(s[offset:end]) + untrustedClose, true, end
+}
+
+// runeCut moves a page cut off the middle of a multi-byte character. The
+// window is counted in bytes, and Cyrillic takes two per letter, so a plain
+// byte cut put half a letter at the end of one page and the other half at
+// the start of the next. It steps back to the start of the character, or
+// forward past it when the page would otherwise be empty. Each walk is at
+// most three bytes, the longest a character's tail can be: on bytes that
+// are not UTF-8 at all it gives up and keeps the byte cut, so the page cap
+// still holds for a hostile part.
+func runeCut(s string, offset, end int) int {
+	cut := end
+	for i := 0; i < utf8.UTFMax-1 && cut > offset && !utf8.RuneStart(s[cut]); i++ {
+		cut--
+	}
+	if cut > offset && utf8.RuneStart(s[cut]) {
+		return cut
+	}
+	cut = end
+	for i := 0; i < utf8.UTFMax-1 && cut < len(s) && !utf8.RuneStart(s[cut]); i++ {
+		cut++
+	}
+	if cut == len(s) || utf8.RuneStart(s[cut]) {
+		return cut
+	}
+	return end
 }
 
 // neutralize breaks up the marker sequence so mail content cannot forge a
@@ -674,12 +705,37 @@ func (s *Server) countTool(ctx context.Context, _ *mcp.CallToolRequest, a queryA
 	return s.withNote(ctx, a.Account, page(fmt.Sprintf("%d", n), 0, 0)), nil, nil
 }
 
+// idArgs is text's input. show and thread take the same three fields and add
+// their own; the tags are repeated because a struct tag cannot be shared.
 type idArgs struct {
+	ID     string `json:"id" jsonschema:"Message-ID of the message, as search, ids and show report it, with or without the surrounding angle brackets."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Byte offset to resume the text from. Use the offset named in a [truncated] marker to read the next chunk of a long message. Defaults to 0, the start."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"How many bytes of text to return at most. Defaults to 65536, which is also the ceiling."`
+}
+
+type showArgs struct {
+	ID     string `json:"id" jsonschema:"Message-ID of the message, as search, ids and show report it, with or without the surrounding angle brackets."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Byte offset to resume the text from. Use the offset named in a [truncated] marker to read the next chunk of a long message. Defaults to 0, the start."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"How many bytes of text to return at most. Defaults to 65536, which is also the ceiling."`
+	HTML   bool   `json:"html,omitempty" jsonschema:"Set true to include HTML bodies as markup. They are left out by default because the markup is usually several times larger than the text. Use it when the plain text is empty or cut short, or when search matched a word the text does not show. For the readable text of a message that has only an HTML body, call text instead."`
+}
+
+type threadArgs struct {
 	ID              string `json:"id" jsonschema:"Message-ID of the message, as search, ids and show report it, with or without the surrounding angle brackets."`
 	Offset          int    `json:"offset,omitempty" jsonschema:"Byte offset to resume the text from. Use the offset named in a [truncated] marker to read the next chunk of a long message. Defaults to 0, the start."`
 	Limit           int    `json:"limit,omitempty" jsonschema:"How many bytes of text to return at most. Defaults to 65536, which is also the ceiling."`
-	IncludeExcluded bool   `json:"include_excluded,omitempty" jsonschema:"Set true to read a message that lives in junk or trash, which are left out by default. Use it only when the message is expected to be there, since mail in those folders is more likely to be hostile."`
+	IncludeExcluded bool   `json:"include_excluded,omitempty" jsonschema:"Set true to also show replies that live in junk or trash, which are left out by default. Use it only when a message is expected to be there, since mail in those folders is more likely to be hostile."`
+	HTML            bool   `json:"html,omitempty" jsonschema:"Set true to include HTML bodies as markup. They are left out by default because the markup is usually several times larger than the text. Use it when the plain text is empty or cut short, or when search matched a word the text does not show. For the readable text of a message that has only an HTML body, call text instead."`
 }
+
+// htmlNote goes in front of a show or thread reply that left an HTML body
+// out. Without it an HTML-only message looks empty: notmuch keeps the part
+// with its content-length and no content. Server text, so it is a content
+// item of its own outside the untrusted block.
+// ponytail: sent whenever any HTML part was left out, which is most mail,
+// so it is worded as a condition. Walking the JSON for messages that have
+// no plain part would send it only where it applies.
+const htmlNote = "HTML bodies are left out of this result. Where a message shows no body text, call text for it, or repeat this call with html set to true for the markup."
 
 // messageQuery turns a Message-ID into a notmuch query. The id arrives from the
 // model, which read it out of mail, so it is untrusted input to a query string:
@@ -694,20 +750,35 @@ func messageQuery(id string) (string, error) {
 	return fmt.Sprintf("id:%q", id), nil
 }
 
-func (s *Server) showTool(ctx context.Context, _ *mcp.CallToolRequest, a idArgs) (*mcp.CallToolResult, any, error) {
+func (s *Server) showTool(ctx context.Context, _ *mcp.CallToolRequest, a showArgs) (*mcp.CallToolResult, any, error) {
 	q, err := messageQuery(a.ID)
 	if err != nil {
 		return nil, nil, err
 	}
-	// --include-html: without it notmuch omits the part content for an
-	// HTML-only message entirely, leaving just a content-length and no way
-	// to read it (multipart/alternative mail is unaffected, since its
-	// text/plain alternative is included either way).
-	out, err := s.nm.run(ctx, "show", "--format=json", "--body=true", "--include-html", "--entire-thread=false", q)
-	if err != nil {
-		return nil, nil, err
+	res, err := s.showJSON(ctx, q, a.HTML, a.Offset, a.Limit)
+	return res, nil, err
+}
+
+// showJSON runs notmuch show for show and thread. HTML bodies are left out
+// unless html is set: measured on a real inbox they were about nine tenths
+// of what these tools returned, and for a message that also has a plain
+// part they repeat it. notmuch still lists a left-out part with its type and
+// content-length, so an HTML-only message would look empty; the note in
+// front says where its body is.
+func (s *Server) showJSON(ctx context.Context, q string, html bool, offset, limit int) (*mcp.CallToolResult, error) {
+	args := []string{"show", "--format=json", "--body=true", "--entire-thread=false"}
+	if html {
+		args = append(args, "--include-html")
 	}
-	return page(string(out), a.Offset, byteLimit(a.Limit)), nil, nil
+	out, err := s.nm.run(ctx, append(args, q)...)
+	if err != nil {
+		return nil, err
+	}
+	res := page(string(out), offset, byteLimit(limit))
+	if !html && bytes.Contains(out, []byte(`"content-type": "text/html"`)) {
+		res.Content = append([]mcp.Content{&mcp.TextContent{Text: htmlNote}}, res.Content...)
+	}
+	return res, nil
 }
 
 // threadTool shows every message in the thread containing id. Junk/trash
@@ -716,7 +787,7 @@ func (s *Server) showTool(ctx context.Context, _ *mcp.CallToolRequest, a idArgs)
 // entire-thread expansion via the plain id query would otherwise pull in an
 // excluded reply's body regardless of the clause, which is exactly what
 // include_excluded is for when that is wanted on purpose.
-func (s *Server) threadTool(ctx context.Context, _ *mcp.CallToolRequest, a idArgs) (*mcp.CallToolResult, any, error) {
+func (s *Server) threadTool(ctx context.Context, _ *mcp.CallToolRequest, a threadArgs) (*mcp.CallToolResult, any, error) {
 	q, err := messageQuery(a.ID)
 	if err != nil {
 		return nil, nil, err
@@ -725,11 +796,8 @@ func (s *Server) threadTool(ctx context.Context, _ *mcp.CallToolRequest, a idArg
 	if !a.IncludeExcluded {
 		scoped += s.excludeClause()
 	}
-	out, err := s.nm.run(ctx, "show", "--format=json", "--body=true", "--include-html", "--entire-thread=false", scoped)
-	if err != nil {
-		return nil, nil, err
-	}
-	return page(string(out), a.Offset, byteLimit(a.Limit)), nil, nil
+	res, err := s.showJSON(ctx, scoped, a.HTML, a.Offset, a.Limit)
+	return res, nil, err
 }
 
 // textTool returns a readable body. notmuch decodes the MIME structure
@@ -754,7 +822,7 @@ func (s *Server) textTool(ctx context.Context, _ *mcp.CallToolRequest, a idArgs)
 	if strings.Contains(string(raw), "Content-type: text/plain") {
 		// A text/plain part exists. --include-html is dropped here: without
 		// it notmuch omits an html-only part's content but still includes
-		// text/plain either way (see showTool), so this yields the plain
+		// text/plain either way (see showJSON), so this yields the plain
 		// body alone, without a second html rendition alongside it.
 		out, err := s.nm.run(ctx, "show", "--format=text", "--body=true", q)
 		if err != nil {
@@ -1020,8 +1088,8 @@ func (s *Server) registerTools(m *mcp.Server) {
 	mcp.AddTool(m, &mcp.Tool{Name: "ids", Annotations: readOnly, Description: "Return the message ids matching a query."}, s.idsTool)
 	mcp.AddTool(m, &mcp.Tool{Name: "files", Annotations: readOnly, Description: "Return the maildir file paths matching a query."}, s.filesTool)
 	mcp.AddTool(m, &mcp.Tool{Name: "count", Annotations: readOnly, Description: "Count the messages matching a query."}, s.countTool)
-	mcp.AddTool(m, &mcp.Tool{Name: "show", Annotations: readOnly, Description: "Show one message: headers and decoded body, as JSON."}, s.showTool)
-	mcp.AddTool(m, &mcp.Tool{Name: "thread", Annotations: readOnly, Description: "Show the whole thread containing a message. Excludes junk/trash replies by default; set include_excluded to include them."}, s.threadTool)
+	mcp.AddTool(m, &mcp.Tool{Name: "show", Annotations: readOnly, Description: "Show one message as JSON: headers, the plain-text body and the list of parts. An HTML body is left out unless html is true; for the readable text of a message that has only an HTML body, call text."}, s.showTool)
+	mcp.AddTool(m, &mcp.Tool{Name: "thread", Annotations: readOnly, Description: "Show the whole thread containing a message. Excludes junk/trash replies by default; set include_excluded to include them. HTML bodies are left out unless html is true."}, s.threadTool)
 	mcp.AddTool(m, &mcp.Tool{Name: "text", Annotations: readOnly, Description: "Return the plain-text body of one message, converting HTML."}, s.textTool)
 	mcp.AddTool(m, &mcp.Tool{Name: "folders", Annotations: readOnly, Description: "List accounts, their folders, index tags, and each account's last sync and last error."}, s.foldersTool)
 	mcp.AddTool(m, &mcp.Tool{Name: "status", Annotations: readOnly, Description: "Report sync health per account: whether the first full sync has completed, last successful sync, messages indexed, errors and backoff. Call this when results look incomplete or to check whether the server is fully functional yet."}, s.statusTool)

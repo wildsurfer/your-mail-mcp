@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -516,7 +517,7 @@ func TestShowAndTextReturnTheMessage(t *testing.T) {
 	s := testServer(t)
 	ctx := context.Background()
 
-	res, _, err := s.showTool(ctx, nil, idArgs{ID: "a1@example.com"})
+	res, _, err := s.showTool(ctx, nil, showArgs{ID: "a1@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,29 +628,116 @@ func TestTextToolHandlesUTF8(t *testing.T) {
 	}
 }
 
-// TestShowAndThreadIncludeHTMLOnlyBody covers C2: notmuch show --format=json
-// omits text/html part content unless --include-html is passed, so an
-// HTML-only message (most marketing, transactional and notification mail)
-// showed headers and a bare content-length with no body at all.
-func TestShowAndThreadIncludeHTMLOnlyBody(t *testing.T) {
-	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {htmlOnlyFixture}})
+// TestShowAndThreadLeaveOutHTMLByDefault covers the size of show and thread.
+// On a real inbox about nine tenths of their bytes were HTML markup, so the
+// HTML body is left out unless the caller sets html. That reopens C2 for an
+// HTML-only message, which then shows headers and a bare content-length, so
+// the reply carries a server note that says where the body is.
+func TestShowAndThreadLeaveOutHTMLByDefault(t *testing.T) {
+	maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {htmlOnlyFixture, alternativeFixture, plainBracketsFixture}})
 	s := newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
 	ctx := context.Background()
 
-	res, _, err := s.showTool(ctx, nil, idArgs{ID: "html1@example.com"})
-	if err != nil {
-		t.Fatal(err)
+	show := func(id string, html bool) *mcp.CallToolResult {
+		t.Helper()
+		res, _, err := s.showTool(ctx, nil, showArgs{ID: id, HTML: html})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
 	}
-	if !strings.Contains(resultText(t, res), "Meeting moved") {
-		t.Errorf("show omitted the body of an HTML-only message: %s", resultText(t, res))
+	thread := func(id string, html bool) *mcp.CallToolResult {
+		t.Helper()
+		res, _, err := s.threadTool(ctx, nil, threadArgs{ID: id, HTML: html})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
 	}
+	for name, call := range map[string]func(string, bool) *mcp.CallToolResult{"show": show, "thread": thread} {
+		res := call("html1@example.com", false)
+		if strings.Contains(resultText(t, res), "Meeting moved") {
+			t.Errorf("%s returned the HTML body without html set: %s", name, resultText(t, res))
+		}
+		if len(res.Content) != 2 || res.Content[0].(*mcp.TextContent).Text != htmlNote {
+			t.Errorf("%s left out an HTML body without the note that says so: %d content items", name, len(res.Content))
+		}
 
-	res, _, err = s.threadTool(ctx, nil, idArgs{ID: "html1@example.com"})
-	if err != nil {
-		t.Fatal(err)
+		res = call("html1@example.com", true)
+		if !strings.Contains(resultText(t, res), "Meeting moved") {
+			t.Errorf("%s with html set omitted the HTML body: %s", name, resultText(t, res))
+		}
+		if len(res.Content) != 1 {
+			t.Errorf("%s with html set still carries the note", name)
+		}
+
+		res = call("alt1@example.com", false)
+		if body := resultText(t, res); !strings.Contains(body, "PLAINVERSION") || strings.Contains(body, "HTMLVERSION") {
+			t.Errorf("%s should return the plain rendition alone: %s", name, body)
+		}
+		// The note goes out here too, since an HTML part was left out. It is
+		// worded as a condition, so it must not send the model to text for a
+		// body it already has.
+		if len(res.Content) != 2 || !strings.Contains(htmlNote, "Where a message shows no body text") {
+			t.Errorf("%s: the note for a message with a plain part should be the conditional one", name)
+		}
+		if body := resultText(t, call("alt1@example.com", true)); !strings.Contains(body, "PLAINVERSION") || !strings.Contains(body, "HTMLVERSION") {
+			t.Errorf("%s with html set should return both renditions: %s", name, body)
+		}
+
+		if res = call("plain1@example.com", false); len(res.Content) != 1 {
+			t.Errorf("%s put the note on a message that has no HTML part", name)
+		}
 	}
-	if !strings.Contains(resultText(t, res), "Meeting moved") {
-		t.Errorf("thread omitted the body of an HTML-only message: %s", resultText(t, res))
+}
+
+// TestRenderKeepsCharactersWhole covers a page boundary inside a multi-byte
+// character. The window is counted in bytes, and Cyrillic takes two per
+// letter, so a cut in the middle put half a letter at the end of one page and
+// the other half at the start of the next.
+func TestRenderKeepsCharactersWhole(t *testing.T) {
+	const s = "Привет, мир"
+	var got string
+	for offset, pages := 0, 0; ; pages++ {
+		if pages > len(s) {
+			t.Fatal("paging does not reach the end")
+		}
+		text, truncated, next := render(s, offset, 3)
+		chunk := strings.TrimSuffix(strings.TrimPrefix(text, untrustedOpen), untrustedClose)
+		if !utf8.ValidString(chunk) {
+			t.Fatalf("page at offset %d splits a character: %q", offset, chunk)
+		}
+		got += chunk
+		if !truncated {
+			break
+		}
+		offset = next
+	}
+	if got != s {
+		t.Errorf("pages joined to %q, want %q", got, s)
+	}
+	// A limit smaller than one character still has to move forward.
+	if text, _, next := render("Привет", 0, 1); next != 2 || !strings.Contains(text, "П") {
+		t.Errorf("limit below one character: next=%d text=%q", next, text)
+	}
+	// Bytes that are not UTF-8 have no boundary to find. The cut must stay
+	// where the limit put it, or a hostile text part would get past the cap.
+	junk := strings.Repeat("\x80", 200000)
+	for offset, pages := 0, 0; ; pages++ {
+		if pages > len(junk) {
+			t.Fatal("paging over invalid bytes does not reach the end")
+		}
+		_, truncated, next := render(junk, offset, 4096)
+		if !truncated {
+			if pages < len(junk)/(4096+utf8.UTFMax) {
+				t.Fatalf("invalid bytes came back in %d pages, so a page went past the limit", pages+1)
+			}
+			break
+		}
+		if size := next - offset; size > 4096+utf8.UTFMax || size <= 0 {
+			t.Fatalf("page over invalid bytes is %d bytes, want at most the limit", size)
+		}
+		offset = next
 	}
 }
 
@@ -666,7 +754,7 @@ func TestThreadExcludesJunkReplyByDefault(t *testing.T) {
 	s.excluded = map[string][]string{"work": {"work/Spam"}}
 	ctx := context.Background()
 
-	res, _, err := s.threadTool(ctx, nil, idArgs{ID: "good1@example.com"})
+	res, _, err := s.threadTool(ctx, nil, threadArgs{ID: "good1@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +762,7 @@ func TestThreadExcludesJunkReplyByDefault(t *testing.T) {
 		t.Error("thread leaked an excluded reply's body")
 	}
 
-	res, _, err = s.threadTool(ctx, nil, idArgs{ID: "good1@example.com", IncludeExcluded: true})
+	res, _, err = s.threadTool(ctx, nil, threadArgs{ID: "good1@example.com", IncludeExcluded: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -965,7 +1053,7 @@ func attachmentFixture(t *testing.T) *Server {
 func TestAttachmentReturnsTypedImage(t *testing.T) {
 	s := attachmentFixture(t)
 	// find the png's part number from show, as a client would
-	res, _, err := s.showTool(context.Background(), nil, idArgs{ID: "att1@example.com"})
+	res, _, err := s.showTool(context.Background(), nil, showArgs{ID: "att1@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

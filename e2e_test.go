@@ -156,6 +156,25 @@ func TestEndToEndRegisterAuthorizeTokenCall(t *testing.T) {
 				t.Errorf("tool %s: parameter %q has no description", tool.Name, name)
 			}
 		}
+		// include_excluded only does something where a query is built: by id,
+		// show and text return the message wherever it lives. html belongs to
+		// the two tools that return notmuch JSON.
+		_, excl := schema.Properties["include_excluded"]
+		_, html := schema.Properties["html"]
+		switch tool.Name {
+		case "show":
+			if excl || !html {
+				t.Errorf("show: include_excluded=%v html=%v, want false and true", excl, html)
+			}
+		case "thread":
+			if !excl || !html {
+				t.Errorf("thread: include_excluded=%v html=%v, want both", excl, html)
+			}
+		case "text":
+			if excl || html {
+				t.Errorf("text: include_excluded=%v html=%v, want neither", excl, html)
+			}
+		}
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{

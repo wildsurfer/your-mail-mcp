@@ -260,21 +260,34 @@ stated in section 5.
 
 ## 3. Tool surface
 
-Nine tools: the eight from the reference `mailq`, mapped one to one, plus
-`refresh`.
+Eleven tools: the eight from the reference `mailq`, mapped one to one, plus
+`refresh`, `status` and `attachment`.
 
 | Tool | Arguments | Returns |
 |---|---|---|
 | `search` | query, account?, limit, offset | thread summaries (JSON) |
 | `ids` | query, account? | matching message ids |
 | `files` | query, account? | maildir paths, container-internal |
-| `show` | id | one message, headers and body |
-| `thread` | id | the whole thread |
+| `show` | id, html? | one message, headers and body, as JSON |
+| `thread` | id, html?, include_excluded? | the whole thread, as JSON |
 | `text` | id | plain-text body, HTML converted through w3m |
 | `count` | query, account? | integer |
 | `folders` | — | accounts, their folders, tags, last sync, last error |
 | `refresh` | account? | number of new messages |
 | `status` | — | sync health per account: first-sync completion, last sync, messages indexed, errors, backoff |
+| `attachment` | id, part | one MIME part: image inline, text marked, other binaries as a link |
+
+`show` and `thread` leave HTML bodies out unless `html` is set. Measured on
+200 recent messages of a real inbox, HTML markup was about nine tenths of
+what these two tools returned: the median `show` result was 34 KB with HTML
+and 3.5 KB without, and 59 of the 200 did not fit in one 64 KB page. A
+message that also has a plain part usually carries the same text there, and
+`html` is the way to the markup when it does not. A message with only an
+HTML body shows its headers and its parts with no body text. So a reply
+that left an HTML body out starts with a server note, outside the untrusted
+block: where a message shows no body text, call `text` for it, or set
+`html`. `search` still matches words in HTML bodies, because notmuch indexes
+them either way.
 
 Four rules apply to all of them, each implemented in exactly one place so no
 individual tool can forget it:
@@ -288,7 +301,8 @@ individual tool can forget it:
   empty mailbox are indistinguishable, and the model confidently reports that no
   such mail exists.
 - **Size caps.** Bodies are paginated with an explicit `truncated` flag and a byte
-  offset. `search` has a modest default limit. Context window is the real
+  offset. A page ends on a character boundary, never inside a multi-byte
+  character. `search` has a modest default limit. Context window is the real
   constraint on mail tools.
 - **Exclusions.** The junk and trash folders identified per account are kept out of
   search by default and can be included per call. The most adversarial mail should
@@ -458,7 +472,7 @@ Five Go files, flat, no internal tree:
 
 ```
 main.go       environment, accounts file, wiring, ticker
-mcp.go        the nine tools, the render() chokepoint
+mcp.go        the eleven tools, the render() chokepoint
 notmuch.go    exec wrapper, JSON passthrough, query validation, account clauses
 sync.go       generated configs, mbsync, notmuch new, mutex, guards, SPECIAL-USE
 oauth.go      authorization-server endpoints, JSON store
