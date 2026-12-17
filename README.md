@@ -2,9 +2,10 @@
 
 **The answer is somewhere in your email. Now your AI can find it.**
 
-Your Mail MCP connects AI to all your email accounts. It runs on your own
-computer, and you can ask from your laptop or your phone, in Claude, ChatGPT,
-Cursor, Codex or any other app that supports MCP.
+Your Mail MCP is a self-hosted, read-only MCP server that connects AI to all
+your email accounts. It is free and open source. It runs on your own computer,
+and you can ask from your laptop or your phone, in Claude, ChatGPT, Cursor,
+Codex or any other app that supports MCP.
 
 It works with any email provider that supports IMAP and login with a password or
 an app password. This includes Gmail, iCloud, Yahoo, Fastmail, Zoho, GMX and
@@ -43,7 +44,9 @@ Follow this guide: https://raw.githubusercontent.com/wildsurfer/your-mail-mcp/ma
 
 It asks which email accounts you have and does the setup. You type the
 passwords into a file on your computer, so they do not go into the chat.
-Today's mail is ready in a few minutes, and older mail follows.
+Today's mail is ready in a few minutes. Older mail is downloaded in the
+background, and you can already search what has arrived. A large Gmail account
+can take several days, because Google limits downloads to about 2.5GB per day.
 
 You can also [install it by hand](docs/install.md) in five steps.
 
@@ -62,6 +65,13 @@ from your phone while your computer is on. If you want it to work all the
 time, [run it on a small server](docs/server.md). You can also
 [set up the phone by hand](docs/phone.md).
 
+## How it works
+
+Your Mail MCP keeps a copy of your mail on your computer and builds one search
+index over all your accounts. Your AI app searches this copy, so it does not
+connect to your email provider for every question. New mail is downloaded every
+10 minutes. The [technical description](docs/how-it-works.md) has a diagram.
+
 ## Security
 
 - The copy of your mail and your passwords stay on your own computer or
@@ -76,9 +86,8 @@ protected and what is not.
 
 ## Questions?
 
-Give this repository to your AI and ask, or read [the docs](docs/README.md). If
-something does not work, [open an issue](https://github.com/wildsurfer/your-mail-mcp/issues).
-It is free and open source.
+Give this repository to your AI and ask, or read [the docs](https://github.com/wildsurfer/your-mail-mcp/tree/main/docs).
+If something does not work, [open an issue](https://github.com/wildsurfer/your-mail-mcp/issues).
 
 [![MCP registry](https://img.shields.io/badge/MCP_registry-io.github.wildsurfer%2Fyour--mail--mcp-blue)](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.wildsurfer)
 [![Glama score](https://glama.ai/mcp/servers/wildsurfer/your-mail-mcp/badges/score.svg)](https://glama.ai/mcp/servers/wildsurfer/your-mail-mcp)
