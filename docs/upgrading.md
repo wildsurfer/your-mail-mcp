@@ -3,8 +3,8 @@
 Pull the image or download the new binary, and restart. The accounts file, the
 environment variables and the index stay as they are.
 
-`text` answers differently, which can affect a script or a prompt that depends
-on its output.
+`text` answers differently, and an unknown message id is now an error. Both can
+affect a script or a prompt that depends on the output.
 
 When a message has both an HTML and a plain version, `text` returns the HTML
 converted to text. Before, it returned the plain version, which in some mail is
@@ -24,6 +24,9 @@ of spaces are cut.
 
 The headers and the part list have a simpler format. They no longer follow the
 text output of notmuch, with lines such as `header{` and `part{ ID: 1`.
+
+`show`, `thread` and `text` return an error when no message has the given id.
+Before, they returned an empty result.
 
 Coming from 0.5.x, read
 [the notes for that upgrade](https://github.com/wildsurfer/your-mail-mcp/blob/v0.6.0/docs/upgrading.md)
