@@ -6,7 +6,7 @@ copy of your mail moves onto a rented disk, with the app passwords in the
 same environment. Read [Security](security.md) before you choose
 it.
 
-The install is the [quick start](../README.md#quick-start) plus a tunnel, on
+The install is the [quick start](install.md) plus a tunnel, on
 someone else's computer. The tunnel dials out, so the box opens no inbound
 port and needs no DNS record or certificate of its own.
 
@@ -41,7 +41,7 @@ docker compose logs -f
 prints it.
 
 Connecting a client is the same as
-[from your phone](../README.md#use-it-from-your-phone).
+[from your phone](phone.md).
 
 `restart: unless-stopped` in `compose.yaml` brings the containers back after a
 reboot. Check on it with the `status` tool, which reports each account's last
