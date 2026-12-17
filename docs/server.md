@@ -3,7 +3,7 @@
 Pick this when you want the mirror to stay up whether or not your machine is
 on. It costs a few dollars a month and one real trade-off: a full plaintext
 copy of your mail moves onto a rented disk, with the app passwords in the
-same environment. Read [Security](../README.md#security) before you choose
+same environment. Read [Security](security.md) before you choose
 it.
 
 The install is the [quick start](../README.md#quick-start) plus a tunnel, on
@@ -92,7 +92,7 @@ your mail server — but re-downloading a large mailbox takes a while and annoys
 providers that throttle.
 
 **Know what the passphrase does not protect.** It gates the MCP surface. It
-does not encrypt anything at rest. See [Security](../README.md#security).
+does not encrypt anything at rest. See [Security](security.md).
 
 ## Your own domain and certificate instead of a tunnel
 
