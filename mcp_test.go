@@ -539,6 +539,34 @@ func TestShowAndTextReturnTheMessage(t *testing.T) {
 	}
 }
 
+// TestMessageIDForms covers the ways a client copies an id: bare, in the
+// angle brackets of a header, and as the id: term in search's query field. An
+// id that matches nothing has to be an error, because an empty result reads
+// like a message without a body.
+func TestMessageIDForms(t *testing.T) {
+	s := testServer(t)
+	ctx := context.Background()
+	calls := map[string]func(string) error{
+		"show":   func(id string) error { _, _, err := s.showTool(ctx, nil, showArgs{ID: id}); return err },
+		"thread": func(id string) error { _, _, err := s.threadTool(ctx, nil, threadArgs{ID: id}); return err },
+		"text":   func(id string) error { _, _, err := s.textTool(ctx, nil, idArgs{ID: id}); return err },
+		"attachment": func(id string) error {
+			_, _, err := s.attachmentTool(ctx, nil, attachmentArgs{ID: id, Part: 1})
+			return err
+		},
+	}
+	for name, call := range calls {
+		for _, id := range []string{"a1@example.com", "<a1@example.com>", "id:a1@example.com"} {
+			if err := call(id); err != nil {
+				t.Errorf("%s(%q): %v", name, id, err)
+			}
+		}
+		if err := call("missing@example.com"); err == nil || !strings.Contains(err.Error(), "no message") {
+			t.Errorf("%s of a missing id: error = %v, want one that says there is no message", name, err)
+		}
+	}
+}
+
 // TestTextToolConvertsHTMLMail covers C1: text piped the raw message source
 // through `w3m -dump -T message/rfc822`, which does not parse MIME at all —
 // it passes the input through unchanged and exits 0, so the fallback never

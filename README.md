@@ -310,7 +310,8 @@ Eleven tools, all read-only:
 `search`, `ids`, `files` and `count` take a notmuch query (`from:`, `to:`,
 `subject:`, `tag:`, `folder:`, `date:2026-01-01..2026-06-30`, combined with
 and/or/not), an optional `account` to scope to one account, and can include
-junk and trash with `include_excluded`. Junk and trash are discovered per
+junk and trash with `include_excluded`. `folder:` needs the full name as
+`folders` lists it, for example `folder:work/INBOX`. Junk and trash are discovered per
 account over RFC 6154 SPECIAL-USE, so the exclusion works whatever those
 folders are named and in whatever language. While an account's mirror is
 still filling, these four tools prepend a note naming the account and how

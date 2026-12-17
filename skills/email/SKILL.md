@@ -19,7 +19,9 @@ account.
 `search` returns thread summaries, `ids` message ids, `count` a number,
 `files` maildir paths. All four take a notmuch query:
 
-- `from:`, `to:`, `subject:`, `tag:unread`, `tag:flagged`, `folder:INBOX`
+- `from:`, `to:`, `subject:`, `tag:unread`, `tag:flagged`
+- `folder:work/INBOX`, `folder:"work/Sent Messages"`: the full name as `folders`
+  lists it, with the account in front
 - `date:2026-01-01..2026-06-30`, `date:yesterday..today`, `date:2weeks..`
 - combined with `and`, `or`, `not`, and parentheses
 
