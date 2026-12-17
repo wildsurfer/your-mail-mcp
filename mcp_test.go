@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -48,8 +49,8 @@ const plainBracketsFixture = "From: Alice Example <alice@example.com>\r\n" +
 	"AT&T and R&D\r\n"
 
 // alternativeFixture is a multipart/alternative message with distinct
-// plain and HTML renditions, covering N6: text must return PLAINVERSION
-// once, not PLAINVERSION followed by the w3m rendering of HTMLVERSION.
+// plain and HTML renditions, covering N6: text must return HTMLVERSION once,
+// without PLAINVERSION.
 const alternativeFixture = "From: alice@example.com\r\n" +
 	"To: me@work\r\n" +
 	"Subject: alt\r\n" +
@@ -65,7 +66,7 @@ const alternativeFixture = "From: alice@example.com\r\n" +
 	"--BOUND\r\n" +
 	"Content-Type: text/html; charset=utf-8\r\n" +
 	"\r\n" +
-	"<html><body>HTMLVERSION</body></html>\r\n" +
+	"<html><body>HTMLVERSION with a few more words</body></html>\r\n" +
 	"--BOUND--\r\n"
 
 // cyrillicFixture covers N2: w3m in a slim Debian image (no UTF-8 locale)
@@ -600,11 +601,11 @@ func TestTextToolReturnsAlternativeBodyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := resultText(t, res)
-	if !strings.Contains(body, "PLAINVERSION") {
-		t.Errorf("text is missing the plain rendition: %s", body)
+	if !strings.Contains(body, "HTMLVERSION") {
+		t.Errorf("text is missing the html rendition: %s", body)
 	}
-	if strings.Contains(body, "HTMLVERSION") {
-		t.Errorf("text returned the html rendition too, doubling the content: %s", body)
+	if strings.Contains(body, "PLAINVERSION") {
+		t.Errorf("text returned the plain rendition too, doubling the content: %s", body)
 	}
 }
 
@@ -614,7 +615,7 @@ func TestTextToolReturnsAlternativeBodyOnce(t *testing.T) {
 // typed into the HTML made it skip the HTML body. show leaves HTML out, so
 // the model had no body from either tool.
 func TestTextToolFindsTheHTMLBody(t *testing.T) {
-	const html = "<html><body><p>HTMLBODY</p></body></html>\r\n"
+	const html = "<html><body><p>HTMLBODY with a few more words</p></body></html>\r\n"
 	const htmlPart = "Content-Type: text/html; charset=utf-8\r\n\r\n" + html
 	msg := func(id, rest string) string {
 		return "From: Alice <alice@example.com>\r\nTo: me@work\r\nSubject: " + id + "\r\nMessage-ID: <" + id + "@example.com>\r\n" +
@@ -641,22 +642,111 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 		// Each body is named by the part it came from. The rule w3m draws for
 		// <hr> is as wide as -cols, about 6 KB, so it is no separator.
 		{"two-html", multi("mixed", htmlPart, strings.Replace(htmlPart, "HTMLBODY", "OTHERBODY", 1)),
-			[]string{"Part 2:\n\nHTMLBODY", "Part 3:\n\nOTHERBODY"}, "\u2501"},
+			[]string{"Part 2, converted from HTML:\n\nHTMLBODY", "Part 3, converted from HTML:\n\nOTHERBODY"}, "\u2501"},
 		{"typed-header", "Content-Type: text/html\r\n\r\n<p>HTMLBODY</p><pre>\r\nContent-type: text/plain\r\n</pre>\r\n",
 			[]string{"HTMLBODY"}, "<p>"},
 		{"upper-html", "Content-Type: TEXT/HTML\r\n\r\n" + html,
 			[]string{"HTMLBODY", "alice@example.com"}, "<p>"},
 		{"upper-plain", "Content-Type: TEXT/PLAIN\r\n\r\nwrite to <bob@example.com>\r\nsecond line\r\n",
 			[]string{"write to <bob@example.com>\nsecond line"}, "converted"},
-		// The plain rendition covers the HTML even when the HTML sits deeper,
-		// which is how mail with inline images is built.
+		// The HTML replaces the plain rendition even when it sits deeper, which
+		// is how mail with inline images is built.
 		{"nested", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", multi("related", htmlPart)),
 			"Content-Type: text/plain\r\n\r\nfooter\r\n"),
-			[]string{"PLAINBODY", "footer"}, "HTMLBODY"},
+			[]string{"HTMLBODY", "footer"}, "PLAINBODY"},
+		// Some newsletters put only a preview into the HTML.
+		// Links are no text. Their addresses make a preview look like the article.
+		{"linked-preview", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/"+strings.Repeat("x", 900)+"'>HTMLBODY</a>\r\n"),
+			[]string{"whole article"}, "HTMLBODY"},
+		// A blank plain version never stands in for HTML, also next to a better one.
+		{"two-alternatives", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\npreview\r\n"),
+			strings.ReplaceAll(multi("alternative", "Content-Type: text/plain\r\n\r\n \r\n", htmlPart), "Balternative", "Bsecond")),
+			[]string{"whole article", "HTMLBODY"}, "preview"},
+		// Pictures, links of any kind and a line are no text.
+		{"picture", multi("alternative", "Content-Type: text/plain\r\n\r\n<b>10% off</b>\r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/sale'><img src='https://example.com/a.png'></a><hr><a href='mailto:unsubscribe-1234567890@example.com?subject=no more'><img src='b.png'></a><a href='tel:+441234567890'><img src='c.png'></a>\r\n"),
+			[]string{"10% off"}, "converted"},
+		// Chinese text can follow an address without a space.
+		{"chinese", multi("alternative", "Content-Type: text/plain; charset=utf-8\r\n\r\n\u77ed\u77ed\r\n", "Content-Type: text/html; charset=utf-8\r\n\r\n<p>https://example.com/a\u3002\u8bf7\u5728\u5468\u4e94\u4e4b\u524d</p>\r\n"),
+			[]string{"\u8bf7\u5728\u5468\u4e94"}, "\u77ed"},
+		// A log can fill a page, so files come after the body.
+		{"log", multi("mixed", "Content-Type: text/plain; name=a.log\r\nContent-Disposition: inline; filename=a.log\r\n\r\nlogline\r\n", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", htmlPart)),
+			[]string{"HTMLBODY with a few more words\n\n[part 2: a.log, text/plain]\nlogline"}, "PLAINBODY"},
+		{"attached-html", multi("mixed", htmlPart, multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Disposition: attachment; filename=a.html\r\n"+htmlPart)),
+			[]string{"HTMLBODY", "PLAINBODY", "[attachment 5: a.html, text/html]"}, "<p>"},
+		{"amp-only", "Content-Type: text/x-amp-html\r\n\r\n<p>AMP</p>\r\n",
+			[]string{"[part 1: text/x-amp-html]"}, "<p>"},
+		// A plain version with a longer footer, an address and a line is still a copy.
+		{"footer-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY with a few more words and unsubscribe here\r\nmailto:a@example.com?subject="+strings.Repeat("%20x", 99)+"\r\n"+strings.Repeat("-", 200)+"\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"emoji-plain", multi("alternative", "Content-Type: text/plain; charset=utf-8\r\n\r\n\U0001F44D\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
+			[]string{"\U0001F44D"}, "converted"},
+		// The HTML wins when both say the same.
+		{"same", multi("alternative", "Content-Type: text/plain\r\n\r\nHTMLBODY with a few more words\r\n\r\n", htmlPart),
+			[]string{"converted"}, "text/plain"},
+		// Plain text that is long only because of filler is not longer.
+		{"filler-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY"+strings.Repeat(" &zwnj;&nbsp;&#847;", 100)+"\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		// Style sheets or tags mean a broken copy, even when its text is longer.
+		{"css-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+".box {\r\n  color: red;\r\n}\r\n"+strings.Repeat("PLAINBODY\r\n", 20), htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"tags-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n<SPAN class='x'>"+strings.Repeat("PLAINBODY ", 20)+"</SPAN>\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		// Addresses in angle brackets are text.
+		{"address-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("<a@example.com> <https://example.com/b> ", 5)+"\r\n", htmlPart),
+			[]string{"<a@example.com> <https://example.com/b>"}, "HTMLBODY"},
+		// A rule without a semicolon, and the tags of headings and lists.
+		{"short-css-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat(".box{color:red}\r\nPLAINBODY\r\n", 20), htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"list-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("<li>PLAINBODY</li>", 20)+"\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"heading-plain", multi("alternative", "Content-Type: text/plain\r\n\r\n<h1>"+strings.Repeat("PLAINBODY ", 20)+"</h1>\r\n", htmlPart),
+			[]string{"HTMLBODY"}, "PLAINBODY"},
+		{"link-plain", multi("alternative", "Content-Type: text/plain\r\n\r\nhttps://example.com/verify\r\n", "Content-Type: text/html\r\n\r\n<img src='a.png'>\r\n"),
+			[]string{"https://example.com/verify"}, "converted"},
+		{"blank-plain-picture", multi("alternative", "Content-Type: text/plain\r\n\r\n \r\n", "Content-Type: text/html\r\n\r\n<a href='https://example.com/sale'><img src='a.png'></a>\r\n"),
+			[]string{"[1] https://example.com/sale"}, "text/plain"},
+		// Nobody sees the title, a style sheet, a script or a comment.
+		{"hidden-html", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\n482913\r\n", "Content-Type: text/html\r\n\r\n<title>Your code for today</title><style>.a{color:red}</style><script>var a = 12345</script><img src='a.png'><!-- a long comment -->\r\n"), htmlPart),
+			[]string{"482913", "HTMLBODY"}, "Part 4"},
+		// Left open, or no style sheet at all, they must not hide the text after
+		// them or the next part. Real mail has all of these.
+		{"open-comment", multi("mixed", "Content-Type: text/html\r\n\r\n<p>FIRST</p><!--> shown <style=\"a:b;\"> styled <style>.a{}</style><!-- open <p>after</p>\r\n", htmlPart),
+			[]string{"FIRST", "shown", "styled", "after", "HTMLBODY"}, "<p>"},
+		{"open-style", multi("mixed", "Content-Type: text/html\r\n\r\n<style>.a{color:red}</style><style type='a'> <p>after</p>\r\n", htmlPart),
+			[]string{"after", "HTMLBODY"}, "color"},
+		// w3m shows the description of a picture, so it counts as text.
+		{"described-picture", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/html\r\n\r\n<img src='a.png' alt='Sale starts today' width=1>\r\n"),
+			[]string{"Sale starts today"}, "PLAINBODY"},
+		// A file next to the plain version is in no other version, and its
+		// length does not count.
+		{"file-in-plain", multi("alternative", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/plain; name=a.log\r\nContent-Disposition: inline; filename=a.log\r\n\r\n"+strings.Repeat("logline ", 50)+"\r\n"), htmlPart),
+			[]string{"HTMLBODY", "a.log, text/plain]\nlogline"}, "PLAINBODY"},
+		// Each message picks its own version.
+		{"forwarded-versions", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", htmlPart),
+			"Content-Type: message/rfc822\r\n\r\nSubject: one\r\n"+strings.ReplaceAll(multi("alternative", "Content-Type: text/plain\r\n\r\n"+strings.Repeat("whole article ", 20)+"\r\n", "Content-Type: text/html\r\n\r\n<p>PLAINBODY preview</p>\r\n"), "Balternative", "Bone"),
+			"Content-Type: message/rfc822\r\n\r\nSubject: two\r\n"+strings.ReplaceAll(multi("alternative", "Content-Type: text/plain\r\n\r\ntotal 500\r\n", "Content-Type: text/html\r\n\r\n<img src='a.png'>\r\n"), "Balternative", "Btwo")),
+			[]string{"HTMLBODY", "whole article", "total 500"}, "PLAINBODY"},
+		{"blank-html", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/html\r\n\r\n&nbsp;\r\n"),
+			[]string{"PLAINBODY"}, "converted"},
+		{"empty-html", multi("alternative", "Content-Type: text/plain\r\n\r\n482913\r\n", "Content-Type: text/html\r\n\r\n<html><body><p></p></body></html>\r\n"),
+			[]string{"\n482913\n"}, "converted"},
+		{"nested-mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", multi("mixed", htmlPart, "Content-Type: text/plain\r\n\r\nfooter\r\n")),
+			[]string{"HTMLBODY", "footer"}, "PLAINBODY"},
+		// An invite and a file are no copies of the HTML.
+		{"invite", multi("mixed", multi("alternative", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: text/x-amp-html\r\n\r\n<p>AMP</p>\r\n", htmlPart,
+			"Content-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\n"), "Content-Type: application/pdf; name=a.pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n"),
+			[]string{"HTMLBODY", "BEGIN:VCALENDAR", "[attachment 7: a.pdf, application/pdf]"}, "AMP"},
+		// The part numbers show which message a body belongs to, and a line break
+		// in a subject makes no second header.
+		{"forwarded", multi("mixed", "Content-Type: text/plain\r\n\r\nsee below\r\n", "Content-Type: message/rfc822\r\n\r\nFrom: Carol <carol@example.com>\r\nSubject: =?utf-8?q?inner=0AFrom=3A_boss?=\r\n\r\ninner body\r\n"),
+			[]string{"see below", "[part 3: message/rfc822]\nFrom: Carol <carol@example.com>\nSubject: inner From: boss\n", "inner body"}, "converted"},
+		// What was forwarded next to the plain version is in no other version.
+		{"forwarded-in-plain", multi("alternative", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n", "Content-Type: message/rfc822\r\n\r\nSubject: inner\r\n\r\ninner body\r\n"), htmlPart),
+			[]string{"HTMLBODY", "inner body"}, "PLAINBODY"},
 		// An attached page is a file, and attachment returns it.
 		{"html-attachment", multi("mixed", "Content-Type: text/plain\r\n\r\nPLAINBODY\r\n",
 			"Content-Type: text/html; name=a.html\r\nContent-Disposition: attachment; filename=a.html\r\n\r\n"+html),
-			[]string{"PLAINBODY"}, "HTMLBODY"},
+			[]string{"PLAINBODY", "[attachment 3: a.html, text/html]"}, "HTMLBODY"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			maildir, _, config := newFixture(t, map[string][]string{"work/INBOX": {msg(tc.id, tc.rest)}})
@@ -675,6 +765,120 @@ func TestTextToolFindsTheHTMLBody(t *testing.T) {
 				t.Errorf("text should not contain %q:\n%s", tc.not, body)
 			}
 		})
+	}
+}
+
+func TestHTMLToTextListsLinksAndDropsPadding(t *testing.T) {
+	if _, err := exec.LookPath("w3m"); err != nil {
+		t.Skip("w3m not on PATH")
+	}
+	filler := strings.Repeat("&#847;&zwnj;&nbsp;", 100)
+	out, err := htmlToText(context.Background(), `<div>Preheader`+filler+`end</div><p>tail&nbsp;&nbsp;&nbsp;</p>
+<table width="100%"><tr><td align="center">Centred</td><td align="right">Right</td></tr></table>
+<p>Fill out the <a href="https://example.com/book?id=1">booking form</a>.</p><br><br><br><br>
+<p>level0</p><blockquote>level1<blockquote>level2<blockquote>level3</blockquote></blockquote></blockquote><hr>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"[1]booking form", "[1] https://example.com/book?id=1", "Preheader  end", "Centred Right"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if len(line) > 200 || line != strings.TrimRight(line, " \u00a0") {
+			t.Errorf("a line of %d bytes still has padding: %q", len(line), line)
+		}
+	}
+	if strings.Contains(out, "\n\n\n") {
+		t.Errorf("more than one blank line in a row:\n%q", out)
+	}
+	// The levels of a quoted reply show only as indentation.
+	last := -1
+	for _, level := range []string{"level0", "level1", "level2", "level3"} {
+		m := regexp.MustCompile(`(?m)^( *)` + level + `$`).FindStringSubmatch(out)
+		if m == nil || len(m[1]) <= last {
+			t.Fatalf("%s is not indented deeper than the level before it:\n%s", level, out)
+		}
+		last = len(m[1])
+	}
+}
+
+// The walk asks at every level of a message whether there is a body below. With
+// the whole body read each time, this one took over ten seconds.
+func TestNestedMessageIsReadOnce(t *testing.T) {
+	var v any = map[string]any{"id": 1.0, "content-type": "text/html", "content": strings.Repeat("- ", 1<<17) + "end"}
+	for range 300 {
+		v = map[string]any{"content-type": "multipart/alternative", "content": []any{v}}
+	}
+	start := time.Now()
+	r := readable{preferHTML: true}
+	r.walk(v, false, false)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the walk took %s", d)
+	}
+	if !strings.HasSuffix(r.html.String(), "end\n") {
+		t.Error("the body is missing")
+	}
+}
+
+// An empty cell has to stay visible: without it a refund reads like a charge.
+// w3m also drops the text of nested tables after about the hundredth inside one
+// outer table, and a receipt lost its total that way.
+func TestHTMLToTextKeepsColumns(t *testing.T) {
+	if _, err := exec.LookPath("w3m"); err != nil {
+		t.Skip("w3m not on PATH")
+	}
+	statement := `<TABLE width="100%" border="1" title="a > b"><TR><TH>Date</TH><TH>Debit</TH><TH>Credit</TH></TR>
+<TR><TD width="900"><P class="MsoNormal">1 Oct</P></TD><TD><div>500.00</div></TD><TD></TD></TR>
+<tr><td title="x>y">2 Oct<br>late</td><td>&nbsp;</td><td><a href="https://example.com/r">20.00</a></td></tr>
+<tr><td colspan="2">Total</td><td>480.00</td></tr></TABLE>`
+	layout := `<table><tr><td>&#8203;&#160;</td><td>Hello</td></tr><tr><td><img src="logo.png">&#160;</td><td>there</td></tr></table>`
+	// Rows of the outer table, which is layout because it has tables inside.
+	sides := strings.Repeat("<TR><TD>Left</TD><TD>Right</TD></TR>", 2)
+	out, err := htmlToText(context.Background(), "<table>"+sides+"<tr><td>"+layout+strings.Repeat(statement, 120)+"</td></tr>"+sides+"</table>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := regexp.MustCompile(`[ \x{A0}]+`).ReplaceAllString(out, " ")
+	for want, n := range map[string]int{
+		"| Date | Debit | Credit\n":       120,
+		"| 1 Oct | 500.00 |\n":            120,
+		"| 2 Oct late | | [":              120,
+		"| Total | 480.00\n":              120,
+		"Hello\n there\n\n|":              1,
+		"Left Right\n":                    4,
+		"| Hello":                         0,
+		"b\">":                            0,
+		"y\">":                            0,
+		"logo":                            0,
+		"\u2502":                          0,
+		"References:\n\n[1] https://exam": 1,
+	} {
+		if got := strings.Count(lines, want); got != n {
+			t.Errorf("%q occurs %d times, want %d", want, got, n)
+		}
+	}
+	// A cell over two columns must not move the next one.
+	at := func(cell string) int {
+		before, _, _ := strings.Cut(out, cell)
+		return len(before) - strings.LastIndex(before, "\n")
+	}
+	if at("| Credit") != at("| 480.00") {
+		t.Error("the total is not in the Credit column")
+	}
+	// Some senders put every value into a table of its own.
+	cell := regexp.MustCompile(`(?i)(<t[dh][^>]*>)(.*?)(</t[dh]>)`)
+	if out, err = htmlToText(context.Background(), cell.ReplaceAllString(`<table><tr><th>Date</th><th>Debit</th><th>Credit</th></tr>
+<tr><td>1 Oct</td><td></td><td>500.00</td></tr><tr><td>2 Oct</td><td>20.00</td><td></td></tr></table><td>Above</td><td>Below</td>`, "$1<table><tbody><tr><td><b>$2</b></td></tr></tbody></table>$3")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "| 20.00") || at("| Credit") != at("| 500.00") || at("| Debit") != at("| 20.00") || !strings.Contains(out, "Above\n") {
+		t.Error("values in tables of their own are not in their columns")
+	}
+	if t.Failed() {
+		t.Log(out[:min(len(out), 1500)])
 	}
 }
 
@@ -893,6 +1097,16 @@ func TestTextToolFallsBackWhenW3mUnavailable(t *testing.T) {
 	}
 	if !strings.HasPrefix(body, untrustedOpen) {
 		t.Error("fallback body is not wrapped as untrusted content")
+	}
+
+	// With a plain version there is no need for markup.
+	maildir, _, config = newFixture(t, map[string][]string{"work/INBOX": {alternativeFixture}})
+	s = newServer(&Config{Accounts: []Account{{Name: "work"}}}, newNotmuch(config), maildir)
+	if res, _, err = s.textTool(ctx, nil, idArgs{ID: "alt1@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if body = resultText(t, res); !strings.Contains(body, "PLAINVERSION") || strings.Contains(body, "HTMLVERSION") {
+		t.Errorf("without w3m text should return the plain version: %s", body)
 	}
 }
 
