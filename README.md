@@ -2,10 +2,13 @@
 
 **The answer is somewhere in your email. Now your AI can find it.**
 
-Your Mail MCP connects AI to all your email accounts: Gmail, iCloud, Zoho, GMX
-and your own domain. It runs on your own computer, and you can ask from your
-laptop or your phone, in Claude, ChatGPT, Cursor, Codex or any other app that
-supports MCP.
+Your Mail MCP connects AI to all your email accounts. It runs on your own
+computer, and you can ask from your laptop or your phone, in Claude, ChatGPT,
+Cursor, Codex or any other app that supports MCP.
+
+It works with any email provider that supports IMAP and login with a password or
+an app password. This includes Gmail, iCloud, Yahoo, Fastmail, Zoho, GMX and
+most mailboxes on your own domain.
 
 [![Watch the video: how to connect AI to all your email accounts](docs/images/video.png)](https://youtu.be/m3B08fQrKBE)
 
@@ -67,8 +70,9 @@ time, [run it on a small server](docs/server.md). You can also
 - The company behind your AI app sees the search results and the messages used
   for an answer. If you use a local model, they stay with you too.
 
-There was no outside security review yet. The [security notes](docs/security.md)
-say what is protected and what is not.
+No independent security expert has checked the code yet. It is open source, so
+you or your AI can read it. The [security notes](docs/security.md) say what is
+protected and what is not.
 
 ## Questions?
 

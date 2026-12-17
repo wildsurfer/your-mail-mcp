@@ -7,11 +7,13 @@ You need:
 
 - [Docker](https://docs.docker.com/get-started/get-docker/), installed and
   running.
-- A mailbox that allows IMAP with a password.
-- For Gmail and iCloud, an app password, because they do not accept your normal
-  password here: [create one for Gmail](https://myaccount.google.com/apppasswords)
+- A mailbox with any provider that supports IMAP and login with a password.
+- For Gmail, iCloud, Yahoo, Fastmail and some others, an app password, because
+  they do not accept your normal password here: [create one for Gmail](https://myaccount.google.com/apppasswords)
   (turn on 2-step verification first), or
-  [for iCloud](https://support.apple.com/en-us/102654).
+  [for iCloud](https://support.apple.com/en-us/102654). For another provider,
+  search its help pages for "app password". Some providers, for example Zoho,
+  also want you to turn on IMAP in the mailbox settings.
 
 ## If you are an AI agent
 

@@ -24,7 +24,7 @@ pass.
 
 **How proven this is.** I run it with three real accounts: one iCloud and two
 Gmail. Other people run it too, and they have reported bugs and sent fixes.
-There was no third-party security review.
+No independent security expert has checked the code yet.
 
 **Passwords are plain text inside the container.** Account passwords come
 from the environment and are written at startup into a generated mbsync
