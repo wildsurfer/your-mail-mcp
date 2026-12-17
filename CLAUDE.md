@@ -4,8 +4,9 @@ A self-hosted MCP server that gives an MCP client read access to one or more IMA
 accounts. Mail is mirrored to a local maildir by mbsync, indexed by notmuch, and
 served over streamable HTTP behind an in-process OAuth 2.0 authorization server.
 
-This file is the briefing for anyone changing the code. `README.md` is for
-operators running it. The reasoning behind the design is in
+This file is the briefing for anyone changing the code. `README.md` is the short
+page for visitors, and `docs/` (index in `docs/README.md`) is for operators
+running it. The reasoning behind the design is in
 `docs/specs/2026-08-19-your-mail-mcp-design.md`, and what was verified
 against real tools is in `docs/reviews/`.
 
@@ -143,7 +144,7 @@ Sync and serving now run against real iCloud and Gmail accounts, so the IMAP
    advertise SPECIAL-USE, so the test suite cannot answer this.
 2. A real connector handshake. The OAuth flow has only been exercised through
    `httptest` and over localhost.
-3. The README quick start, followed literally on a clean machine.
+3. The install guide in `docs/install.md`, followed literally on a clean machine.
 4. Whether `MaxMessages 1000` on the `recent` channel behaves as the mbsync
    manual describes against a real provider. The live test cannot reach that
    boundary. The first real run found one thing the manual does not stress:

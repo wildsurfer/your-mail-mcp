@@ -7,4 +7,4 @@ The report stays private until a fix is released. Please do not open a
 public issue for a security problem.
 
 The threat model and what the process cannot do are described in the
-[Security](README.md#security) section of the README.
+[security notes](docs/security.md).
