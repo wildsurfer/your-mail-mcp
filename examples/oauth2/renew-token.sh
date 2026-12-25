@@ -46,8 +46,12 @@ python3 oauth/mutt_oauth2.py oauth/token.txt >/dev/null
 echo "Token renewed."
 
 if [ -n "$REMOTE_HOST" ]; then
-	scp -q oauth/token.txt "$REMOTE_HOST:$REMOTE_DIR/oauth/token.txt"
-	ssh "$REMOTE_HOST" "chmod 600 '$REMOTE_DIR/oauth/token.txt'"
+	# Through ssh rather than scp: scp speaks SFTP, and a host that confines
+	# SFTP to a subtree (many NAS systems do) cannot see REMOTE_DIR.
+	# Overwritten in place, so the file keeps the owner and mode the
+	# container needs even when REMOTE_HOST logs in as root.
+	ssh "$REMOTE_HOST" "umask 077 && cat > '$REMOTE_DIR/oauth/token.txt'" \
+		< oauth/token.txt
 	echo "Copied to $REMOTE_HOST:$REMOTE_DIR/oauth/token.txt"
 fi
 
