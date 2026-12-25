@@ -225,7 +225,7 @@ func TestLive(t *testing.T) {
 	seed(t, "live1@example.com", "bank@example.com", "Your statement is ready", "Your August statement is available.", false)
 	seed(t, "live2@example.com", "carol@example.com", "Re: deployment window", "Let's deploy Friday morning instead.", false)
 	seed(t, "live3@example.com", "news@example.com", "HTML only digest",
-		"<html><body><h1>Meeting moved</h1><p>Now <b>3pm</b> on Thursday.</p></body></html>", true)
+		"<html><body><h1>Meeting moved</h1><p>Now <b>3pm</b> on Thursday, <a href=\"https://example.com/agenda\">agenda</a>.</p></body></html>", true)
 
 	ctx := context.Background()
 	token := liveToken(t)
@@ -291,8 +291,19 @@ func TestLive(t *testing.T) {
 	// The C1 regression, through the entire real pipeline: an HTML-only
 	// message must come back readable, with no raw markup.
 	if out := call("text", map[string]any{"id": "live3@example.com"}); !strings.Contains(out, "Meeting moved") ||
-		strings.Contains(out, "<html") {
+		!strings.Contains(out, "[1] https://example.com/agenda") || strings.Contains(out, "<html") {
 		t.Errorf("text did not render the HTML-only message: %s", out)
+	}
+	// show leaves that body out and has to say so. The check reads the JSON
+	// of the notmuch in the image, which can differ from the one on the host.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "show", Arguments: map[string]any{"id": "live3@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Content) != 2 {
+		t.Errorf("show left out an HTML body: want the note and the message, got %d content items", len(res.Content))
+	} else if note, ok := res.Content[0].(*mcp.TextContent); !ok || note.Text != htmlNote {
+		t.Errorf("show left out an HTML body without the note: %v", res.Content[0])
 	}
 
 	out := call("folders", nil)

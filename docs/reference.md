@@ -1,7 +1,7 @@
 # Reference
 
 What an operator looks up once the server is running. The install itself is
-in the [README](../README.md).
+in [Install Your Mail MCP](install.md).
 
 - [The accounts file](#the-accounts-file)
 - [Environment variables](#environment-variables)

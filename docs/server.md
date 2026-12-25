@@ -3,10 +3,10 @@
 Pick this when you want the mirror to stay up whether or not your machine is
 on. It costs a few dollars a month and one real trade-off: a full plaintext
 copy of your mail moves onto a rented disk, with the app passwords in the
-same environment. Read [Security](../README.md#security) before you choose
+same environment. Read [Security](security.md) before you choose
 it.
 
-The install is the [quick start](../README.md#quick-start) plus a tunnel, on
+The install is the [quick start](install.md) plus a tunnel, on
 someone else's computer. The tunnel dials out, so the box opens no inbound
 port and needs no DNS record or certificate of its own.
 
@@ -41,7 +41,7 @@ docker compose logs -f
 prints it.
 
 Connecting a client is the same as
-[from your phone](../README.md#use-it-from-your-phone).
+[from your phone](phone.md).
 
 `restart: unless-stopped` in `compose.yaml` brings the containers back after a
 reboot. Check on it with the `status` tool, which reports each account's last
@@ -92,7 +92,7 @@ your mail server — but re-downloading a large mailbox takes a while and annoys
 providers that throttle.
 
 **Know what the passphrase does not protect.** It gates the MCP surface. It
-does not encrypt anything at rest. See [Security](../README.md#security).
+does not encrypt anything at rest. See [Security](security.md).
 
 ## Your own domain and certificate instead of a tunnel
 

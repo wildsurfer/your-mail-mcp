@@ -262,21 +262,66 @@ stated in section 5.
 
 ## 3. Tool surface
 
-Nine tools: the eight from the reference `mailq`, mapped one to one, plus
-`refresh`.
+Eleven tools: the eight from the reference `mailq`, mapped one to one, plus
+`refresh`, `status` and `attachment`.
 
 | Tool | Arguments | Returns |
 |---|---|---|
 | `search` | query, account?, limit, offset | thread summaries (JSON) |
 | `ids` | query, account? | matching message ids |
 | `files` | query, account? | maildir paths, container-internal |
-| `show` | id | one message, headers and body |
-| `thread` | id | the whole thread |
-| `text` | id | plain-text body, HTML converted through w3m |
+| `show` | id, html? | one message, headers and body, as JSON |
+| `thread` | id, html?, include_excluded? | the whole thread, as JSON |
+| `text` | id | headers and readable body, HTML converted through w3m |
 | `count` | query, account? | integer |
 | `folders` | — | accounts, their folders, tags, last sync, last error |
 | `refresh` | account? | number of new messages |
 | `status` | — | sync health per account: first-sync completion, last sync, messages indexed, errors, backoff |
+| `attachment` | id, part | one MIME part: image inline, text marked, other binaries as a link |
+
+`show` and `thread` leave HTML bodies out unless `html` is set. Measured on
+200 recent messages of a real inbox, HTML markup was about nine tenths of
+what these two tools returned: the median `show` result was 34 KB with HTML
+and 3.5 KB without, and 59 of the 200 did not fit in one 64 KB page. A
+message that also has a plain part usually carries the same text there, and
+`html` is the way to the markup when it does not. A message with only an
+HTML body shows its headers and its parts with no body text. So a reply
+that left an HTML body out starts with a server note, outside the untrusted
+block: where a message shows no body text, or only part of it, call `text`
+for it, and if that returns no more, set `html`. `search` still matches words
+in HTML bodies, because notmuch indexes them either way.
+
+`text` returns the headers, the plain bodies with their part numbers, the HTML
+bodies converted through w3m, and then files, invites and a list of the other
+parts. Files come last because a log can fill a whole page. A forwarded message
+starts with its own part number and headers. Where a `multipart/alternative` holds the same text as plain text and as HTML, only the
+converted HTML is returned. Of 607 such messages from December 2026, 38 had a
+plain version with less than half the words of the HTML, often one sentence or
+a request to open the message in a browser, and others had wrong amounts or
+style sheets in it. The plain version is returned instead when it has at least
+twice as much text, because some newsletters put only a preview into the HTML,
+and when the HTML has no text or w3m fails. Text here means letters, digits and
+symbols. Addresses do not count, because one tracking link can be longer than a
+whole message, and neither does punctuation. A plain version with style rules
+or tags in it never wins by length: one support desk puts over 2 KB of CSS in
+front of every answer. Each `multipart/alternative` picks its own version, so a
+forwarded message has no say in the one around it. The text of the HTML is
+counted before the conversion, without comments, style sheets, scripts and the
+title, so that one w3m run is enough. With no plain version, a w3m failure returns the markup.
+Which parts are versions of each other is read from the MIME structure in
+notmuch's JSON, never from the body text, because a sender can type anything
+there. Links in the converted text are numbered, and their addresses stand in
+one list after the last body. w3m drops the text of nested tables after about the
+hundredth, and mail uses tables for layout, so the rows of layout tables become
+blocks and their cells words on one line. A table counts as data when it has no
+other table inside and at least two of its rows have text in two cells or more.
+A table that only wraps one value does not count as a table inside.
+It keeps its columns, and each cell starts with a `|`: without that an empty
+cell cannot be seen, and a credit reads like a debit. Images without a
+description are left out. An `<hr>` becomes `---`, because w3m draws it over the
+whole page, about 6 KB each. The padding w3m adds is cut: spaces at the end of a
+line, runs of spaces longer than 64, and repeated blank lines. Shorter runs
+stay, because they show the levels of a quoted reply.
 
 Four rules apply to all of them, each implemented in exactly one place so no
 individual tool can forget it:
@@ -290,7 +335,8 @@ individual tool can forget it:
   empty mailbox are indistinguishable, and the model confidently reports that no
   such mail exists.
 - **Size caps.** Bodies are paginated with an explicit `truncated` flag and a byte
-  offset. `search` has a modest default limit. Context window is the real
+  offset. A page ends on a character boundary, never inside a multi-byte
+  character. `search` has a modest default limit. Context window is the real
   constraint on mail tools.
 - **Exclusions.** The junk and trash folders identified per account are kept out of
   search by default and can be included per call. The most adversarial mail should
@@ -340,6 +386,16 @@ the MCP content path. The endpoint accepts a bearer token, or an HMAC-signed
 link scoped to exactly one part and valid for 15 minutes, which the
 `attachment` tool returns in place of an oversized part. The signing key is
 generated per process; a restart invalidates outstanding links.
+
+A link is only useful to a client that can reach the server's host. A cloud
+client's sandbox goes through a network allowlist, and real use showed what
+happens when the host is missing from it: the download fails with a proxy
+error, and the model then stops asking for attachments in that conversation.
+So every reply that carries a link also carries a short piece of advice: what
+the failure looks like, to open the link in a browser tool or hand it to the
+user, and which host the user can add to the allowlist. The advice is server
+text, so it is a content item of its own in front of the untrusted block,
+like the mirror note, and it quotes nothing from mail.
 
 ## 4. Authentication
 
@@ -450,7 +506,7 @@ Five Go files, flat, no internal tree:
 
 ```
 main.go       environment, accounts file, wiring, ticker
-mcp.go        the nine tools, the render() chokepoint
+mcp.go        the eleven tools, the render() chokepoint
 notmuch.go    exec wrapper, JSON passthrough, query validation, account clauses
 sync.go       generated configs, mbsync, notmuch new, mutex, guards, SPECIAL-USE
 oauth.go      authorization-server endpoints, JSON store
