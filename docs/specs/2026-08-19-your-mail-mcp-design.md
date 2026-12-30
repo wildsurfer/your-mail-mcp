@@ -744,7 +744,7 @@ Everything specific to a provider is one value in the code:
 | IMAP host and port | `outlook.office365.com`, 993, TLS |
 | authority | `https://login.microsoftonline.com/<tenant>/oauth2/v2.0` |
 | default tenant | `common` |
-| scope | `https://outlook.office.com/IMAP.AccessAsUser.All offline_access` |
+| scope | `https://outlook.office.com/IMAP.AccessAsUser.All offline_access openid profile` |
 | flows allowed | device code, authorization code with PKCE |
 | redirect for the pasted flow | `http://localhost` |
 | built-in client ID | the project's registration |
@@ -786,22 +786,40 @@ After the sign-in the browser lands on an address that does not load. The user
 copies that address and gives it to the server, which checks `state`, takes the
 `code` and exchanges it with the PKCE verifier.
 
-The server chooses. It starts with device code. When Microsoft answers that
-the flow is blocked by policy, it says so in one plain sentence and shows the
-pasted flow at once. The user is never asked to pick a flow by name.
+Device code is shown first, and the pasted flow is always one visible step
+away. The server can't be relied on to notice a refusal by itself. In the
+device flow Microsoft is expected to show "Need admin approval" or a policy
+block in the user's browser, while the server keeps getting
+`authorization_pending` until the code expires. That expectation comes from
+memory of Entra and is unverified. So the screen with the code also says, in
+plain words:
 
-After either flow the server reads the signed-in address from the ID token and
-compares it with `user`, ignoring case. If they differ, nothing is saved and
-the message names the account that signed in.
+- "Microsoft says an admin has to approve": this is a setting of the user's
+  company. Below it is an admin consent link built from the domain of `user`
+  (`https://login.microsoftonline.com/<domain>/v2.0/adminconsent?client_id=...`)
+  and a short text to forward. `docs/` gets a page written for admins.
+- "Microsoft says you can't sign in this way": a button starts the pasted
+  flow for the same account.
 
-When Microsoft answers that an admin has to approve the app, the server
-explains that this is a setting of the user's company, and prints an admin
-consent link built for that tenant
-(`https://login.microsoftonline.com/<tenant>/v2.0/adminconsent?client_id=...`)
-with a short text to forward. `docs/` gets a page written for admins.
+Where an answer does reach the server, it is used: an expired or declined
+code, and every error that the pasted flow returns in the copied address,
+`consent_required` among them, gets its own message.
 
-A Microsoft account that signs in and has no mailbox gets its own message. It
-must not look like a wrong password.
+**A sign-in is complete only after an IMAP login.** With the new access token
+the server runs the SPECIAL-USE discovery for that account: `AUTHENTICATE
+XOAUTH2` with `user` from the accounts file, then `LIST`. The refresh token is
+saved only if that works. This one check replaces a comparison of token
+claims, which would refuse work accounts whose sign-in name differs from the
+mailbox address:
+
+- A token of another account fails the login. The message names who signed
+  in, from the ID token's `preferred_username`, and what the accounts file
+  says.
+- A Microsoft account with no mailbox, and a mailbox with IMAP turned off,
+  fail here too. Each gets its own message, with the step that fixes it. They
+  must not look like a wrong password. The exact server answers for these
+  cases are collected in the hand tests, and until then the message shows
+  Microsoft's own text under a plain explanation.
 
 ### Where the user signs in
 
@@ -811,17 +829,19 @@ session, no user table, framing refused, the constant-time passphrase check
 and the delay after a failed attempt.
 
 - `GET /accounts` shows one passphrase field.
-- `POST /accounts` with the passphrase shows each account that has a
-  `provider`, with its state, and a "Sign in" or "Sign out" button per
-  account. Each button is a form that carries the passphrase again in a
-  password field the browser keeps filled, so every action that changes
-  something is authorised by the passphrase itself and no ambient authority
-  exists for another site to abuse.
+- `POST /accounts` with the right passphrase creates a page token: random,
+  held in memory, valid for fifteen minutes. The answer lists each account
+  that has a `provider`, with its state and a "Sign in" or "Sign out" button.
+  Every button is a form with the page token in a hidden field. The
+  passphrase is never written into a page. A request that changes something
+  needs a valid page token, which another site can't know, so there is no
+  ambient authority to abuse.
 - Starting a sign-in creates a pending record in memory with a random
   identifier and the lifetime of Microsoft's device code. The answer page
-  shows the code, a link to Microsoft and the state, and reloads itself from
-  `GET /accounts/pending/<id>`. The identifier is the only authority that
-  address needs, it shows no secret, and it dies with the record.
+  shows the code, a link to Microsoft, the two plain-word notes above and the
+  state, and reloads itself from `GET /accounts/pending/<id>`. The identifier
+  is the only authority that address needs, it shows no secret, and it dies
+  with the record.
 - The pasted flow posts the copied address to
   `POST /accounts/pending/<id>`.
 
@@ -839,8 +859,9 @@ item of its own, outside the untrusted-content wrapper, like `mirrorNote`.
 
 `provider-tokens.json` in the index directory, mode 0600, written with the
 same write-to-temp, fsync and rename as `oauth.json`. It holds, per account,
-the refresh token, the signed-in address, the tenant the token came from and
-the time of the last renewal.
+the refresh token, the signed-in name and the time of the last renewal.
+Renewal uses the tenant that the account has in the accounts file, or the
+provider's default.
 
 All reads and writes go through one function that takes an exclusive `flock`
 on a lock file beside it and reads the file again inside the lock before
@@ -856,11 +877,16 @@ the file.
 ### How the token reaches mbsync and the `LIST`
 
 The daemon is the only process that renews tokens during normal running.
-Before a sync pass for an account with a `provider`, under the existing sync
-mutex, it makes sure an access token with at least ten minutes of life is in a
-file in the private configuration directory, mode 0600, one file per account.
-While a pass runs, it replaces that file before the token expires, so a
-reconnect in a long first sync finds a fresh one.
+Before each mbsync run for an account with a `provider`, under the existing
+sync mutex, it makes sure an access token with at least ten minutes of life is
+in a file in the private configuration directory, mode 0600, one file per
+account. mbsync runs `PassCmd` again at every login and does not reconnect
+inside a run (`ensure_password` and the reset after authentication in isync's
+`drv_imap.c`, read on 30 December 2026), so a fresh file at the start of each
+run is enough. Whether Exchange Online ends an open IMAP session when its
+access token expires is unverified. If it does, a first sync longer than the
+token's life fails part way, and the next pass continues from where mbsync
+stopped.
 
 The generated mbsync configuration for such an account has
 `AuthMechs XOAUTH2` and a `PassCmd` that prints that file. mbsync never sees
@@ -876,8 +902,10 @@ stays at two direct dependencies (checked against `go-imap/v2`
 redaction of `AUTHENTICATE` data in logs covers it.
 
 When renewal fails for good, the account's pass fails with one clear log
-line, other accounts continue, `status` says a sign-in is needed, and results
-from that account carry the existing stale-mirror note. Nothing local is
+line, other accounts continue and `status` says a sign-in is needed. Tool
+results that include that account get a new server note, a content item of
+its own beside `mirrorNote`: the account has not synced since a given time
+and needs a sign-in. Password accounts get no such note. Nothing local is
 deleted.
 
 ### `AuthMechs` is always written
@@ -932,7 +960,14 @@ withdrawn.
    the scope line this section withdraws, and merging it first avoids a
    conflict.
 2. This amendment merges alone, before any code.
-3. The implementation follows in one pull request. `CLAUDE.md` changes in
+3. The app registration is created, with the test accounts.
+4. A throwaway script, kept out of the repository, runs both flows against
+   real accounts and records what Microsoft answers: to the device code poll
+   when an admin has to approve and when policy blocks the flow, to IMAP for
+   an account with no mailbox, and to a renewal of a personal account's token
+   through `common`. The provider table and the messages in this section are
+   corrected from those answers before the implementation plan is written.
+5. The implementation follows in one pull request. `CLAUDE.md` changes in
    that pull request, when its statements about `AuthMechs`, the IMAP code and
    the layout become true.
 
