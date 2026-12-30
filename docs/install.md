@@ -14,6 +14,9 @@ You need:
   [for iCloud](https://support.apple.com/en-us/102654). For another provider,
   search its help pages for "app password". Some providers, for example Zoho,
   also want you to turn on IMAP in the mailbox settings.
+- A provider that accepts only OAuth2 over IMAP, such as Microsoft 365, does
+  not work with these steps. It needs a token helper and a derived image; see
+  [examples/oauth2](../examples/oauth2/README.md).
 
 ## If you are an AI agent
 

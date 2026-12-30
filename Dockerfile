@@ -8,6 +8,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/your-mail-mcp .
 
 FROM debian:trixie-slim
 LABEL io.modelcontextprotocol.server.name="io.github.wildsurfer/your-mail-mcp"
+# No Cyrus SASL XOAUTH2 plugin here: with it installed, mbsync picks XOAUTH2
+# for every password account whose server offers it, Gmail and iCloud
+# included, and the login fails. examples/oauth2/ derives an image with it.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends isync notmuch w3m ca-certificates \
  && rm -rf /var/lib/apt/lists/*
