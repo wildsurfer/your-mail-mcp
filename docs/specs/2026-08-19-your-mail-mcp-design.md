@@ -66,6 +66,7 @@ Process-level settings are environment variables:
 | `OAUTH_PASSPHRASE` | the single passphrase gating consent |
 | `PUBLIC_URL` | external URL, used in OAuth metadata documents |
 | `LISTEN_ADDR` | address to bind, default `:8080` |
+| `SOCKET` | Unix socket for local sessions, default `/tmp/your-mail-mcp.sock` |
 | `INIT_MIRROR` | opt-in for syncing into an empty directory that is not a mount point |
 
 Accounts live in a JSON file, parsed with `encoding/json` so no dependency is
@@ -556,7 +557,7 @@ sections 5 and "Invariants" is unchanged.
 
 The container is the whole system: sync, index and every client interface
 live in one process. `serve` is the daemon. It syncs on the ticker, listens
-on a Unix socket at `/tmp/your-mail-mcp.sock` for local clients, and opens the
+on a Unix socket at `/tmp/your-mail-mcp.sock` (or `SOCKET`) for local clients, and opens the
 HTTP listener only when `PUBLIC_URL` is set. The socket stays off every mounted
 volume: Docker Desktop's file sharing cannot bind a Unix socket on a host
 directory, and `docker exec` sessions share the container's `/tmp`. Without `PUBLIC_URL` there is no

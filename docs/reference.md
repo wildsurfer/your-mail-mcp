@@ -64,6 +64,7 @@ add the file and restart.
 | `SYNC_INTERVAL` | no | `10m` | Full-sync period, as a Go duration (`5m`, `1h`). The default follows Google's recommended IMAP client cadence of 10 minutes. An account that keeps failing is retried at twice this interval, then four times, capped at an hour, so a provider outage or quota lockout is not hammered. |
 | `SYNC_TIMEOUT` | no | `1h` | Per-account deadline for one mbsync run, as a Go duration. A run cut off by the deadline resumes where it stopped on the next pass, so a large first mirror completes in chunks. Accounts sync in parallel, so a long deadline on one account does not hold up the others. |
 | `LISTEN_ADDR` | no | `:8080` | Address the HTTP server binds. |
+| `SOCKET` | no | `/tmp/your-mail-mcp.sock` | Unix socket the daemon listens on and `stdio` attaches to. Set it to the same path for both, and to a different path for each daemon when several run on one machine outside a container. Keep it off a Docker Desktop host mount, where a socket cannot be bound. |
 | `INIT_MIRROR` | no | unset | Set to `1` to sync into an empty directory that is not a mount point. Not needed with compose, where `/mail` is a volume. |
 
 `CONFIG`, `MAILDIR` and `INDEX` are required; the process refuses to start
