@@ -413,7 +413,7 @@ func main() {
 	// "serve" is the daemon. Anything else, including no argument, is stdio,
 	// so a bare "docker run -i image" speaks MCP on stdin, which is what
 	// every client and directory expects.
-	sock := socketPath
+	sock := socketPath()
 	_, statErr := os.Stat(sock)
 	var err error
 	switch {
@@ -435,13 +435,24 @@ func main() {
 	}
 }
 
-// socketPath is where the daemon listens for local sessions. It lives in the
-// container's own filesystem, never on a mounted volume: Docker Desktop's
-// file sharing refuses to bind a Unix socket on a host directory ("bind:
-// operation not supported"), and every docker exec session shares the
+// defaultSocketPath is where the daemon listens for local sessions. It lives
+// in the container's own filesystem, never on a mounted volume: Docker
+// Desktop's file sharing refuses to bind a Unix socket on a host directory
+// ("bind: operation not supported"), and every docker exec session shares the
 // container's /tmp anyway. The path is fixed, not os.TempDir(): a daemon and
 // a client started with different TMPDIR values must still agree on it.
-const socketPath = "/tmp/your-mail-mcp.sock"
+const defaultSocketPath = "/tmp/your-mail-mcp.sock"
+
+// socketPath is defaultSocketPath unless SOCKET names another one. Outside a
+// container, two daemons on one machine (one per set of accounts) would
+// otherwise share a single socket, and a client could attach to the wrong
+// mail. The daemon and its stdio clients must be given the same value.
+func socketPath() string {
+	if p := os.Getenv("SOCKET"); p != "" {
+		return p
+	}
+	return defaultSocketPath
+}
 
 func run(ctx context.Context, stdio bool) error {
 	// One cancellable context for the whole run, shared by every goroutine
@@ -534,7 +545,7 @@ func run(ctx context.Context, stdio bool) error {
 	m := mcp.NewServer(&mcp.Implementation{Name: "your-mail-mcp", Version: "0.7.0"}, nil)
 	srv.registerTools(m)
 
-	sock := socketPath
+	sock := socketPath()
 	// serveSocket removes the socket when it returns, but that is a
 	// goroutine racing process exit; removing it here as well means a clean
 	// shutdown never leaves a file for the next start to dial into.

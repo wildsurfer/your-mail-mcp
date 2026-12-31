@@ -395,6 +395,17 @@ func TestLoadEnvAcceptsAndAppliesSyncTimeout(t *testing.T) {
 	}
 }
 
+func TestSocketPathDefaultsAndHonoursSOCKET(t *testing.T) {
+	t.Setenv("SOCKET", "")
+	if got := socketPath(); got != defaultSocketPath {
+		t.Fatalf("unset SOCKET: want %q, got %q", defaultSocketPath, got)
+	}
+	t.Setenv("SOCKET", "/var/run/work-mail.sock")
+	if got := socketPath(); got != "/var/run/work-mail.sock" {
+		t.Fatalf("SOCKET set: want %q, got %q", "/var/run/work-mail.sock", got)
+	}
+}
+
 // dialSocket connects to a socket that serveSocket is still bringing up.
 func dialSocket(t *testing.T, sock string) net.Conn {
 	t.Helper()
