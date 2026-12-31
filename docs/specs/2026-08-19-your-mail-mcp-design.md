@@ -653,3 +653,341 @@ container. It does not exercise the `MaxMessages` cap: its
 server seeds a handful of messages, so a thousand-message boundary cannot be
 reached there. The cap's behaviour rests on the mbsync manual until a real
 account's recent maildir exceeds it.
+
+## 8. Amendment, 30 December 2026: sign-in with a mail provider
+
+This section supersedes the scope line that keeps XOAUTH2 and provider tokens
+out, the `AuthMechs` paragraph in "Configuration", and the parts of sections 2,
+4 and 5 it names. The read-only guarantee of the mirror is unchanged: mbsync
+still runs `Sync Pull`, and the Go code still sends no IMAP command that
+changes a mailbox.
+
+### Why
+
+Microsoft 365, Outlook.com and Hotmail accept no password over IMAP. Their
+servers answer `LOGINDISABLED` and offer only `AUTH=XOAUTH2` (checked on
+`outlook.office365.com:993` and `imap-mail.outlook.com:993` on 30 December
+2026). A user of those mailboxes can't use this server at all today, except
+through the helper example in `examples/oauth2/`, which asks them to register
+an app in Microsoft Entra and run a Python script by hand.
+
+The goal is that a Microsoft mailbox takes about as much effort as a Gmail one:
+one entry in the accounts file and one sign-in in a browser.
+
+### Goals, non-goals, anti-goals
+
+Goals:
+
+- A user of Outlook.com or Hotmail signs in with no step in Azure.
+- A user of Microsoft 365 signs in the same way when their company allows it,
+  and gets a clear next step when it does not.
+- Password accounts keep working exactly as before.
+- A second provider can be added later as data, without a new flow.
+
+Non-goals for this release:
+
+- Gmail sign-in. Google's terms do not allow credentials embedded in
+  open-source projects, and app passwords work. It is decided after 0.8.0.
+- iCloud sign-in. Apple's OAuth for mail is a closed pilot.
+- Microsoft publisher verification.
+- Encryption of secrets on disk.
+- Microsoft Graph. Its read-only mail permissions are blocked for normal users
+  by the same default consent policy as IMAP, and it would need a second sync
+  engine that stores state in the mailbox.
+
+Anti-goals, which make the feature a failure even if it works:
+
+- An MCP tool that can attach or change a mailbox.
+- A password account that stops logging in after the upgrade.
+- A sign-in that reports success and then fails at the first token renewal.
+- Docs or UI that promise work accounts sign in without their admin.
+
+### Approaches considered
+
+1. **Bring your own token helper** (PR 25). The server stays unaware of OAuth
+   and `pass_cmd` runs an external script. It works, and it stays available.
+   It was rejected as the main path because the setup is too hard for a normal
+   user, junk and trash folders have to be typed by hand, and a dead token
+   gives no warning.
+2. **Microsoft Graph.** Rejected for the reasons under non-goals.
+3. **Sign-in inside the server, IMAP with XOAUTH2.** Chosen. mbsync and the
+   whole mirror stay as they are, and only the way of logging in changes.
+
+Inside the chosen approach, three ways to supply the app registration were
+weighed: a registration owned by this project, a registration made by each
+user, and the client ID of Thunderbird, which Microsoft's default policy lets
+through. The project's own registration is the default, with an operator
+override. Thunderbird's ID is another project's identity and is not built in
+or suggested.
+
+### The app registration
+
+One registration named "Your Mail MCP", for work and personal accounts
+(`signInAudience` `AzureADandPersonalMicrosoftAccount`), as a public client
+with no secret. Its client ID is a constant in the code. The registration
+names `docs/privacy.md` as the privacy statement, `LICENSE` as the terms and
+the repository as the home page.
+
+The registration lives in a free Entra tenant that is kept for the life of the
+project. It must not live in a paid test tenant: when a tenant is deleted, its
+client ID stops working for every user.
+
+Unverified on 30 December 2026: that a free tenant keeps an app registration
+with no paid subscription. Microsoft's forum answers say so, and the official
+quickstart lists an active Azure subscription as a requirement. This is
+confirmed from Microsoft's own pages before the registration is created.
+
+### Provider entry
+
+Everything specific to a provider is one value in the code:
+
+| Field | Microsoft |
+|---|---|
+| IMAP host and port | `outlook.office365.com`, 993, TLS |
+| authority | `https://login.microsoftonline.com/<tenant>/oauth2/v2.0` |
+| default tenant | `common` |
+| scope | `https://outlook.office.com/IMAP.AccessAsUser.All offline_access openid profile` |
+| flows allowed | device code, authorization code with PKCE |
+| redirect for the pasted flow | `http://localhost` |
+| built-in client ID | the project's registration |
+
+A later provider is a second value. There is no plugin interface.
+
+Two items are verified by hand before release, and the table changes if they
+fail:
+
+- `outlook.office365.com` accepts XOAUTH2 for a personal account.
+- A personal account signed in through `common` survives its first token
+  renewal. One Graph-based server documents that such tokens are rejected and
+  that personal accounts need `consumers`. Thunderbird uses `common`. If the
+  test fails, the server picks `consumers` for the pasted flow and the device
+  flow after reading the account type from the first sign-in answer, or asks
+  for it in the accounts file.
+
+### Accounts file
+
+```json
+{ "name": "work", "provider": "microsoft", "user": "name@company.com" }
+```
+
+`provider` fills in host, port, TLS and the login mechanism. `password` and
+`pass_cmd` are refused together with `provider`. Optional keys `client_id` and
+`tenant` override the built-in values, for a company whose admin registered an
+own app. `tenant` accepts `common`, `consumers`, `organizations` or a tenant
+ID. Accounts without `provider` are unchanged.
+
+### The two flows
+
+**Device code** is the default. The server asks Microsoft for a code, shows
+the user the code and Microsoft's address, and polls until the user has
+finished or the code has expired.
+
+**Authorization code with PKCE and a pasted address** is the fallback. The
+server shows a long sign-in link whose return address is `http://localhost`.
+After the sign-in the browser lands on an address that does not load. The user
+copies that address and gives it to the server, which checks `state`, takes the
+`code` and exchanges it with the PKCE verifier.
+
+Device code is shown first, and the pasted flow is always one visible step
+away. The server can't be relied on to notice a refusal by itself. In the
+device flow Microsoft is expected to show "Need admin approval" or a policy
+block in the user's browser, while the server keeps getting
+`authorization_pending` until the code expires. That expectation comes from
+memory of Entra and is unverified. So the screen with the code also says, in
+plain words:
+
+- "Microsoft says an admin has to approve": this is a setting of the user's
+  company. Below it is an admin consent link built from the domain of `user`
+  (`https://login.microsoftonline.com/<domain>/v2.0/adminconsent?client_id=...`)
+  and a short text to forward. `docs/` gets a page written for admins.
+- "Microsoft says you can't sign in this way": a button starts the pasted
+  flow for the same account.
+
+Where an answer does reach the server, it is used: an expired or declined
+code, and every error that the pasted flow returns in the copied address,
+`consent_required` among them, gets its own message.
+
+**A sign-in is complete only after an IMAP login.** With the new access token
+the server runs the SPECIAL-USE discovery for that account: `AUTHENTICATE
+XOAUTH2` with `user` from the accounts file, then `LIST`. The refresh token is
+saved only if that works. This one check replaces a comparison of token
+claims, which would refuse work accounts whose sign-in name differs from the
+mailbox address:
+
+- A token of another account fails the login. The message names who signed
+  in, from the ID token's `preferred_username`, and what the accounts file
+  says.
+- A Microsoft account with no mailbox, and a mailbox with IMAP turned off,
+  fail here too. Each gets its own message, with the step that fixes it. They
+  must not look like a wrong password. The exact server answers for these
+  cases are collected in the hand tests, and until then the message shows
+  Microsoft's own text under a plain explanation.
+
+### Where the user signs in
+
+**A page, `GET /accounts`, when the HTTP listener is on.** It is the second
+page the server has. It follows the consent page's rules: no cookie, no
+session, no user table, framing refused, the constant-time passphrase check
+and the delay after a failed attempt.
+
+- `GET /accounts` shows one passphrase field.
+- `POST /accounts` with the right passphrase creates a page token: random,
+  held in memory, valid for fifteen minutes. The answer lists each account
+  that has a `provider`, with its state and a "Sign in" or "Sign out" button.
+  Every button is a form with the page token in a hidden field. The
+  passphrase is never written into a page. A request that changes something
+  needs a valid page token, which another site can't know, so there is no
+  ambient authority to abuse.
+- Starting a sign-in creates a pending record in memory with a random
+  identifier and the lifetime of Microsoft's device code. The answer page
+  shows the code, a link to Microsoft, the two plain-word notes above and the
+  state, and reloads itself from `GET /accounts/pending/<id>`. The identifier
+  is the only authority that address needs, it shows no secret, and it dies
+  with the record.
+- The pasted flow posts the copied address to
+  `POST /accounts/pending/<id>`.
+
+**A command, `your-mail-mcp login <account>` and `logout <account>`**, for
+installs with no HTTP listener. It prints the same code, link and messages to
+the terminal and waits. It is run with `docker compose exec`.
+
+**No MCP tool starts, completes or removes a sign-in.** `status` gains, for
+each account with a `provider`: signed in or not, the signed-in address, when
+the sign-in was last renewed, and when it needs action, the page address if
+the server has one and the command otherwise. This is server text in a content
+item of its own, outside the untrusted-content wrapper, like `mirrorNote`.
+
+### The token file
+
+`provider-tokens.json` in the index directory, mode 0600, written with the
+same write-to-temp, fsync and rename as `oauth.json`. It holds, per account,
+the refresh token, the signed-in name and the time of the last renewal.
+Renewal uses the tenant that the account has in the accounts file, or the
+provider's default.
+
+All reads and writes go through one function that takes an exclusive `flock`
+on a lock file beside it and reads the file again inside the lock before
+changing it. The daemon and the `login` command are separate processes, and
+Microsoft may hand back a new refresh token at any renewal, so a writer must
+never work from a copy it read earlier.
+
+Sign-out removes the account's entry. The docs say that this does not cancel
+the token at Microsoft, and link the page where the user removes the app from
+their account. The docs also say that a backup of the index volume contains
+the file.
+
+### How the token reaches mbsync and the `LIST`
+
+The daemon is the only process that renews tokens during normal running.
+Before each mbsync run for an account with a `provider`, under the existing
+sync mutex, it makes sure an access token with at least ten minutes of life is
+in a file in the private configuration directory, mode 0600, one file per
+account. mbsync runs `PassCmd` again at every login and does not reconnect
+inside a run (`ensure_password` and the reset after authentication in isync's
+`drv_imap.c`, read on 30 December 2026), so a fresh file at the start of each
+run is enough. Whether Exchange Online ends an open IMAP session when its
+access token expires is unverified. If it does, a first sync longer than the
+token's life fails part way, and the next pass continues from where mbsync
+stopped.
+
+The generated mbsync configuration for such an account has
+`AuthMechs XOAUTH2` and a `PassCmd` that prints that file. mbsync never sees
+the refresh token, and no subprocess renews anything.
+
+SPECIAL-USE discovery uses the same access token. It authenticates with
+`AUTHENTICATE XOAUTH2` through the library's `Authenticate` call, with a small
+type of our own that produces
+`user=<address>^Aauth=Bearer <token>^A^A`. The library's parameter is an
+interface with two methods, so the type needs no import and the module list
+stays at two direct dependencies (checked against `go-imap/v2`
+`v2.0.0-beta.10` and its `go-sasl` on 30 December 2026). The existing
+redaction of `AUTHENTICATE` data in logs covers it.
+
+When renewal fails for good, the account's pass fails with one clear log
+line, other accounts continue and `status` says a sign-in is needed. Tool
+results that include that account get a new server note, a content item of
+its own beside `mirrorNote`: the account has not synced since a given time
+and needs a sign-in. Password accounts get no such note. Nothing local is
+deleted.
+
+### `AuthMechs` is always written
+
+The image gains `libsasl2-modules-kdexoauth2`, because mbsync can't offer
+XOAUTH2 without it. With the plugin present, an unset `AuthMechs` lets the
+login library pick XOAUTH2 for any server that offers it, and Gmail, iCloud
+and Fastmail all do. A password then fails. Section "Configuration" already
+records the same failure on macOS, where the system library has the plugin.
+
+So the generated configuration always names the mechanisms:
+
+| Account | Line |
+|---|---|
+| has `auth_mechs` | the operator's list, as today |
+| has `provider` | `AuthMechs XOAUTH2` |
+| `tls: none` | `AuthMechs LOGIN`, as today |
+| any other password account | `AuthMechs PLAIN LOGIN` |
+
+`PLAIN` is what the docs already prescribe for Gmail and iCloud on macOS.
+`LOGIN` stays in the list for servers that offer no SASL mechanism. This line
+changes the login of every existing account, so the release needs the live
+test green and a sync of real iCloud and Gmail accounts on the release image.
+If mbsync treats the two-name list differently from what its manual says, the
+value changes before release and this table with it.
+
+### What section 5 now says
+
+Three statements in section 5 change, and they are restated here in full:
+
+- **The process holds a credential that can write.** Microsoft has no
+  read-only scope for IMAP, and its consent screen says "read and write". No
+  code path uses that power: mbsync is still generated pull-only, and the Go
+  IMAP code still sends only `LIST`. The guarantee is now the code and the
+  generated configuration, where before it was also the absence of any
+  capable credential. A stolen token file gives its holder write access to
+  that mailbox until the user removes the app at Microsoft.
+- **The process makes outbound HTTPS requests to the provider's sign-in
+  host**, `login.microsoftonline.com`, and to nowhere else. They carry the
+  client ID, the device or authorization code, and the refresh token. No mail
+  content is sent.
+- **The one piece of IMAP code now sends `AUTHENTICATE XOAUTH2` before its
+  `LIST`** for accounts with a `provider`. It still selects no mailbox and
+  fetches no message, and the client object still does not leave the function.
+
+The line in "Scope" that puts obtaining provider tokens out of scope is
+withdrawn.
+
+### Order of changes
+
+1. PR 25 merges first, described as a helper that the user brings. It edits
+   the scope line this section withdraws, and merging it first avoids a
+   conflict.
+2. This amendment merges alone, before any code.
+3. The app registration is created, with the test accounts.
+4. A throwaway script, kept out of the repository, runs both flows against
+   real accounts and records what Microsoft answers: to the device code poll
+   when an admin has to approve and when policy blocks the flow, to IMAP for
+   an account with no mailbox, and to a renewal of a personal account's token
+   through `common`. The provider table and the messages in this section are
+   corrected from those answers before the implementation plan is written.
+5. The implementation follows in one pull request. `CLAUDE.md` changes in
+   that pull request, when its statements about `AuthMechs`, the IMAP code and
+   the layout become true.
+
+### Verification
+
+Unit tests run the two flows, the renewal and the error answers against an
+`httptest` server that plays Microsoft, and check every row of the
+`AuthMechs` table in the generated configuration. The live test keeps proving
+password accounts on the shipped image, now with the plugin installed.
+
+The live test can't reach Microsoft. Before the tag, these are done by hand
+on a pre-release image and written up in `docs/reviews/`:
+
+- Outlook.com: sign-in by device code, first sync, a renewal after the access
+  token has expired, junk and trash found by discovery.
+- A Microsoft account with no mailbox: the message is the right one.
+- Microsoft 365 as the tenant's admin: the consent link, then sign-in.
+- Microsoft 365 as a normal user in a tenant on Microsoft's default policy:
+  the "admin has to approve" message and link.
+- A tenant that blocks device code, if one is available: the pasted flow.
+- Real iCloud and Gmail password accounts: still syncing.
